@@ -42,6 +42,48 @@ func _ready() -> void:
 			call("_make_" + w)
 
 
+var sim: Sim
+var ctl := Controls.new()
+var astro: AstronautView
+
+
+func _make_astro() -> void:
+	sim = Sim.new(G.tuning, 1)
+	sim.waves_on = false
+	if G.arg("pos") != "":
+		sim.pos = _v3(G.arg("pos"), sim.pos)
+	if G.arg("yaw") != "":
+		sim.hull_yaw = deg_to_rad(float(G.arg("yaw")))
+		sim.turret_yaw = sim.hull_yaw
+		sim.cam_yaw = sim.hull_yaw + deg_to_rad(float(G.arg("camyaw")) if G.arg("camyaw") != "" else 0.0)
+	if G.arg("heat") != "":
+		sim.heat = float(G.arg("heat"))
+	ctl.aim = G.arg("aim") != ""
+	ctl.trigger = 1.0 if G.arg("trig") != "" else 0.0
+	ctl.vent = G.arg("vent") != ""
+	if G.arg("move") != "":
+		var m := G.arg("move").split(",")
+		ctl.move = Vector2(float(m[0]), float(m[1]))
+	astro = AstronautView.new()
+	add_child(astro)
+	print("astro tris ", astro.tris, " cannon ", astro.cannon.tris, " step ", astro.step_length)
+	_parts.append(func(dt: float) -> void:
+		sim.advance(dt, ctl)
+		sim.events.clear()
+		astro.sync(sim, dt)
+		if G.arg("rel") != "":
+			var f := Sim.dir_of(sim.hull_yaw)
+			var r := Sim.right_of(sim.hull_yaw)
+			var o := _v3(G.arg("rel"), Vector3(1.5, 1.2, -2.5))
+			var cam := sim.pos + r * o.x + Vector3.UP * o.y + f * o.z
+			var look := _v3(G.arg("relat"), Vector3(0, 1.0, 0))
+			_cam.look_at_from_position(cam, sim.pos + r * look.x + Vector3.UP * look.y + f * look.z)
+			_lights.lamp_dir = Sim.dir_of(sim.turret_yaw, sim.cannon_pitch * 0.5 - 0.1)
+			_lights.point(Lights.LAMP, astro.lamp_world(), 17.0, Color(1.0, 0.92, 0.78), 1.4)
+			if G.arg("fill") != "":
+				_lights.point(Lights.SPARE, cam + Vector3(0, 0.5, 0), 9.0, Color(1, 1, 1), float(G.arg("fill"))))
+
+
 func _v3(s: String, d: Vector3) -> Vector3:
 	if s == "":
 		return d
@@ -50,6 +92,9 @@ func _v3(s: String, d: Vector3) -> Vector3:
 
 
 func _process(dt: float) -> void:
+	# nothing is drawn until the last few frames: there is no GPU where this
+	# runs. Needs --fixed-fps (look.sh passes it).
+	RenderingServer.render_loop_enabled = _frames >= _wait - 5
 	_t += dt
 	_lights.time = _t
 	_lights.apply()

@@ -211,9 +211,9 @@ func twist() -> float:
 	return wrapf(turret_yaw - hull_yaw, -PI, PI)
 
 
-## The harness point the cannon hangs from, at her right hip.
+## The harness point the cannon hangs from, low at her right hip.
 func cannon_pivot() -> Vector3:
-	return pos + Vector3(0, 1.0, 0) + right_of(turret_yaw) * 0.36 + dir_of(turret_yaw) * 0.12
+	return pos + Vector3(0, 0.78, 0) + right_of(turret_yaw) * 0.36 + dir_of(turret_yaw) * 0.12
 
 
 func muzzle() -> Vector3:

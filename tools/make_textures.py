@@ -168,7 +168,7 @@ def plate(n=256):
 def suit(n=128):
     fine = fractal(n, 0.6, 31)
     big = fractal(n, 2.3, 32)
-    v = 0.78 + (big - 0.5) * 0.2 + (fine - 0.5) * 0.1
+    v = 0.82 + (big - 0.5) * 0.14 + (fine - 0.5) * 0.08
     c = np.dstack([v, v, v]).astype(np.float32)
     # quilted seams and scuffs
     for p in range(0, n, 32):
@@ -177,7 +177,7 @@ def suit(n=128):
     c[:, 0:1] *= 0.62
     c[:, n // 2:n // 2 + 1] *= 0.7
     scuff = np.clip((fractal(n, 1.7, 33) - 0.62) * 5.0, 0, 1)
-    c *= (1 - scuff * 0.38)[:, :, None]
+    c *= (1 - scuff * 0.17)[:, :, None]
     save("suit.png", c)
 
 
@@ -288,7 +288,7 @@ def astronaut():
     for ex in (w * 0.38, w * 0.62):
         m = np.exp(-(((xx - ex) / 7.5) ** 2 + ((yy - h * 0.60) / 4.0) ** 2))
         skin_only = (~dark).astype(np.float32)
-        face *= (1 - 0.3 * m * skin_only)[:, :, None]
+        face *= (1 - 0.13 * m * skin_only)[:, :, None]
     out[y:y + h, x:x + w] = face
     save("astronaut.png", out)
 
