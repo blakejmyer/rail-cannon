@@ -447,7 +447,7 @@ func sync(sim: Sim, dt: float) -> void:
 ## Turns a bone about the figure's upright axis, then leans it forward.
 func _turn(bone: int, yaw: float, pitch: float) -> void:
 	var g := skel.get_bone_global_pose(bone)
-	g.basis = Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * g.basis
+	g.basis = (Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * g.basis).orthonormalized()
 	skel.set_bone_global_pose(bone, g)
 
 
@@ -480,7 +480,7 @@ func _reach(side: String, wrist: Vector3, pole: Vector3, fingers: Vector3, palm:
 	else:
 		m = Basis(f, -pm, pm.cross(f))
 	var g := skel.get_bone_global_pose(hand)
-	g.basis = m * skel.get_bone_global_rest(hand).basis
+	g.basis = (m * skel.get_bone_global_rest(hand).basis).orthonormalized()
 	skel.set_bone_global_pose(hand, g)
 
 
@@ -491,7 +491,7 @@ func _aim(bone: int, child: int, target: Vector3) -> void:
 	var want := (target - g.origin).normalized()
 	if cur.dot(want) > 0.999999:
 		return
-	g.basis = Basis(Quaternion(cur, want)) * g.basis
+	g.basis = (Basis(Quaternion(cur, want)) * g.basis).orthonormalized()
 	skel.set_bone_global_pose(bone, g)
 
 

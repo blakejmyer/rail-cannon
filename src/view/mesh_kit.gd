@@ -226,11 +226,13 @@ func bore(a: Vector3, b: Vector3, r: float, seg := 24, rings := 6, far_tint := 0
 	var up := side.cross(axis)
 	var first := verts.size()
 	for j in rings + 1:
-		var k := float(j) / rings
+		# rings crowd toward the mouth, where the dark closes in fastest
+		var k := pow(float(j) / rings, 1.7)
+		var dim := far_tint + (1.0 - far_tint) * exp(-k * 5.0)
 		for i in seg + 1:
 			var th := TAU * float(i) / seg
 			var dir := side * cos(th) + up * sin(th)
-			var id := _v(a + axis * (length * k) + dir * r, -dir, Vector2(float(i) / seg * r * TAU, length * k) * uv_scale, lerpf(1.0, far_tint, k))
+			var id := _v(a + axis * (length * k) + dir * r, -dir, Vector2(float(i) / seg * r * TAU, length * k) * uv_scale, dim)
 			# alpha tells the shader how bright the haze is here: dim down the pipe
 			colors[id].a = lerpf(0.8, 0.1, sqrt(k))
 	for j in rings:

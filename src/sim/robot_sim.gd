@@ -374,6 +374,7 @@ func take_hit(part: String, stage: int, at: Vector3, dir: Vector3) -> void:
 			return
 	elif stage >= 2 and has.get(part, false):
 		has[part] = false
+		_sim.limbs_cut += 1
 		_sim.emit({"t": "limb", "id": id, "limb": part, "pos": at, "dir": dir})
 		if arms() == 0 and legs() == 0:
 			_die("scrap")

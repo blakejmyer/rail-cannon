@@ -47,7 +47,7 @@ func _build(k: MeshKit) -> void:
 	# the housing and the heavier block behind it
 	k.paint(metal)
 	k.slab(Vector3(0, 0, 0.0), Vector3(0.22, 0.28, 0.9), 2, 0.05)
-	k.paint(dark)
+	k.paint(Color(0.25, 0.26, 0.28))
 	k.slab(Vector3(0, -0.01, 0.37), Vector3(0.27, 0.32, 0.24), 2, 0.06)
 	# cooling fins down both sides of the rear block: they glow with heat
 	for s: float in [-1.0, 1.0]:
@@ -65,9 +65,18 @@ func _build(k: MeshKit) -> void:
 		k.paint(Color(0.08, 0.08, 0.08), 5, (i + 0.5) / 10.0)
 		k.box(Vector3(0.062, 0.141, z), Vector3(0.034, 0.008, 0.024))
 		k.box(Vector3(0.111, 0.04, z), Vector3(0.008, 0.05, 0.024))
-	# status lamp at the back, facing her
+	# the panel at the back, facing her: a status lamp, one light for each
+	# stage of charge and a row of heat cells
+	k.paint(Color(0.05, 0.05, 0.05))
+	k.box(Vector3(0.0, 0.01, 0.492), Vector3(0.23, 0.235, 0.008))
 	k.paint(Color(0.1, 0.1, 0.1), 7)
-	k.box(Vector3(0.0, 0.1, 0.495), Vector3(0.07, 0.035, 0.012))
+	k.box(Vector3(0.0, 0.095, 0.497), Vector3(0.07, 0.03, 0.008))
+	for i in 3:
+		k.paint(Color(0.16, 0.12, 0.1), i + 1)
+		k.box(Vector3(-0.068 + i * 0.068, 0.03, 0.497), Vector3(0.052, 0.045, 0.008))
+	for i in 8:
+		k.paint(Color(0.08, 0.08, 0.08), 5, (i + 0.5) / 8.0)
+		k.box(Vector3(-0.091 + i * 0.026, -0.055, 0.497), Vector3(0.02, 0.05, 0.008))
 	# the open frame that carries the coils
 	k.paint(metal)
 	k.slab(Vector3(0, 0.105, -0.75), Vector3(0.14, 0.05, 0.62), 2, 0.015)

@@ -26,7 +26,7 @@ var hull_turn := 110.0
 var twist_limit := 70.0
 var player_radius := 0.45
 ## Metres between footsteps.
-var stride := 0.78
+var stride := 0.7
 
 # ------------------------------------------------------------------ camera
 var cam_height := 1.52

@@ -186,7 +186,7 @@ func _pipes(k: MeshKit) -> void:
 		var r: float = p["radius"]
 		var c: Vector3 = (p["mouth"] as Vector3) + Vector3(0, world.pipe_centre_y(i), 0)
 		k.paint(Color(0.95, 0.9, 0.84))
-		k.bore(c + dir * 0.6, c - dir * World.PIPE_LENGTH, r, PIPE_SEG, 7, 0.3)
+		k.bore(c + dir * 0.6, c - dir * World.PIPE_LENGTH, r, PIPE_SEG, 7, 0.05)
 		# the lip that stands out of the wall, and the flange bolted to it
 		k.paint(Color(1.0, 0.94, 0.86))
 		k.ring(c - dir * 0.1, c + dir * 0.6, r + 0.42, r, PIPE_SEG)
@@ -201,7 +201,7 @@ func _pipes(k: MeshKit) -> void:
 			k.paint(Color(0.5, 0.42, 0.36))
 			k.box(o, Vector3(0.24, 0.24, 0.24))
 		# the dark at the far end
-		k.paint(Color(0.05, 0.04, 0.04))
+		k.paint(Color(0.05, 0.04, 0.04, 0.05))
 		var e := c - dir * (World.PIPE_LENGTH - 0.05)
 		var s2 := side * (r + 0.2)
 		var u2 := Vector3.UP * (r + 0.2)

@@ -84,6 +84,37 @@ func _make_astro() -> void:
 				_lights.point(Lights.SPARE, cam + Vector3(0, 0.5, 0), 9.0, Color(1, 1, 1), float(G.arg("fill"))))
 
 
+func _make_robot() -> void:
+	if sim == null:
+		sim = Sim.new(G.tuning, 1)
+		sim.waves_on = false
+	var r := RobotSim.new(sim, 1, 0, 0.0)
+	r.pos = _v3(G.arg("rpos"), Vector3(-4, 0, 6))
+	r.yaw = deg_to_rad(float(G.arg("ryaw")) if G.arg("ryaw") != "" else 0.0)
+	var states := {"walk": RobotSim.St.WALK, "windup": RobotSim.St.WINDUP, "slam": RobotSim.St.SLAM, "stagger": RobotSim.St.STAGGER,
+		"down": RobotSim.St.DOWN, "ram": RobotSim.St.RAM, "ramwind": RobotSim.St.RAM_WINDUP, "dead": RobotSim.St.DEAD}
+	var st: String = G.arg("rst") if G.arg("rst") != "" else "walk"
+	var view := RobotView.new(1)
+	add_child(view)
+	print("robot tris ", view.tris)
+	for limb in G.arg("cut").split("+", false):
+		r.has[limb] = false
+		view.cut(limb)
+	var t := float(G.arg("rt")) if G.arg("rt") != "" else 0.5
+	_parts.append(func(dt: float) -> void:
+		r.st = states[st]
+		r.st_t = t
+		r.alive = st != "dead"
+		r.speed = 1.6 if (st == "walk" or st == "ram") else 0.0
+		r.walk_dist = t * 0.95 if st == "walk" else 0.3
+		view.sync(r, sim.T, dt)
+		if G.arg("rlook") != "":
+			var o := _v3(G.arg("rlook"), Vector3(2.5, 1.8, -4))
+			_cam.look_at_from_position(r.pos + o, r.pos + Vector3(0, 1.3, 0))
+			_lights.lamp_dir = (r.pos + Vector3(0, 1.3, 0) - (r.pos + o)).normalized()
+			_lights.point(Lights.LAMP, r.pos + o + Vector3(0, 0.3, 0), 17.0, Color(1.0, 0.92, 0.78), 1.3))
+
+
 func _v3(s: String, d: Vector3) -> Vector3:
 	if s == "":
 		return d
