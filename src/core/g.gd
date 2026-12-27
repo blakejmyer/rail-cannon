@@ -23,6 +23,8 @@ var settings := {
 var insets := Vector4.ZERO
 ## Set when the frame rate stays low and the 3D view has been made smaller.
 var auto_lowered := false
+## Set when the player picks a picture size in the options: their choice then stands.
+var lines_chosen := false
 
 var _args := {}
 var _inset_timer := 0.0

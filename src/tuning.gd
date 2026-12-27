@@ -33,6 +33,9 @@ var cam_height := 1.52
 var cam_dist := 3.6
 var cam_side := 0.7
 var cam_fov := 60.0
+## With her back to a wall the camera cannot drop behind her, so it climbs
+## this far and looks over her helmet.
+var cam_lift := 0.75
 var aim_dist := 2.1
 var aim_side := 0.62
 var aim_fov := 50.0

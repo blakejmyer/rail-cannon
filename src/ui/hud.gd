@@ -16,6 +16,7 @@ var _banner_t := 9.0
 var _warn_t := 9.0
 var _band_t := 9.0
 var _miss_t := 9.0
+var _miss_early := false
 var _perfect_t := 9.0
 var _kill_t := 9.0
 var _kill_text := ""
@@ -64,6 +65,7 @@ func on_event(e: Dictionary) -> void:
 			_band_t = 0.0
 		"vent_miss":
 			_miss_t = 0.0
+			_miss_early = sim.heat > sim.T.vent_band_hi
 		"vent_perfect":
 			_perfect_t = 0.0
 			_used["vent"] = true
@@ -114,10 +116,10 @@ func _draw() -> void:
 	if alive and sim.phase != Sim.Phase.CLEAR:
 		_draw_aim(s, a, mid)
 		_draw_threats(s, a)
-	# ---- the heat bar, bottom centre
+	# ---- the heat bar, bottom right: the cannon itself fills the bottom centre when she aims
 	var bw := 300.0 * s
 	var bh := 16.0 * s
-	var bo := Vector2(mid.x - bw * 0.5, bottom - bh)
+	var bo := Vector2(right - bw, bottom - bh)
 	var h := sim.heat_frac()
 	var over := sim.cstate == Sim.Cannon.OVERHEAT
 	var venting := sim.cstate == Sim.Cannon.VENTING
@@ -160,40 +162,62 @@ func _draw() -> void:
 		UI.text_shadow(self, Vector2(bo.x + bw, bo.y - 12.0 * s), "FAST CHARGE", 20.0 * s, Color(UI.COOL, a), HORIZONTAL_ALIGNMENT_RIGHT)
 	elif sim.heat >= T.dash_heat and sim.dash_cd <= 0.0 and not over:
 		UI.text_shadow(self, Vector2(bo.x + bw, bo.y - 12.0 * s), "DASH READY", 20.0 * s, Color(UI.DIM, 0.8 * a), HORIZONTAL_ALIGNMENT_RIGHT)
-	# ---- a line of advice above the bar
+	# ---- words that need an answer now go under the crosshair; advice sits above the bar
+	var cue := ""
+	var cue_col := UI.BONE
+	if not alive:
+		pass
+	elif venting and sim.vent_in_band:
+		cue = "TAP  R2  NOW"
+		cue_col = Color(1, 1, 1).lerp(UI.COOL, blink)
+	elif _perfect_t < 1.6:
+		cue = "PERFECT VENT"
+		cue_col = UI.COOL
+	elif _miss_t < 1.2:
+		cue = "TOO EARLY" if _miss_early else "TOO LATE"
+		cue_col = UI.RED
+	elif _warn_t < 1.0 and sim.cstate == Sim.Cannon.CHARGING:
+		cue = "RELEASE!"
+		cue_col = UI.RED.lerp(UI.BONE, blink)
+	if cue != "":
+		UI.text_shadow(self, Vector2(mid.x, mid.y + 118.0 * s), cue, 34.0 * s, Color(cue_col, a), HORIZONTAL_ALIGNMENT_CENTER)
+	# while venting, the same bar again under the crosshair, where her eyes are:
+	# the heat runs down toward the bright band
+	if venting and sim.vent_band and alive:
+		var vw := 280.0 * s
+		var vo := Vector2(mid.x - vw * 0.5, mid.y + 64.0 * s)
+		var x1 := vo.x + vw * T.vent_band_lo / T.heat_max
+		var x2 := vo.x + vw * T.vent_band_hi / T.heat_max
+		var hx := vo.x + vw * h
+		draw_rect(Rect2(vo - Vector2(3, 3) * s, Vector2(vw, 12.0 * s) + Vector2(6, 6) * s), Color(0.03, 0.03, 0.03, 0.6 * a))
+		draw_rect(Rect2(vo, Vector2(vw * h, 12.0 * s)), Color(UI.COOL, 0.55 * a))
+		var lit := 0.6 + 0.4 * blink if sim.vent_in_band else 0.75
+		draw_rect(Rect2(x1, vo.y - 5.0 * s, x2 - x1, 22.0 * s), Color(1, 1, 1, 0.3 * lit * a))
+		draw_rect(Rect2(x1, vo.y - 5.0 * s, x2 - x1, 22.0 * s), Color(1, 1, 1, lit * a), false, 2.5 * s)
+		draw_rect(Rect2(hx - 2.0 * s, vo.y - 7.0 * s, 4.0 * s, 26.0 * s), Color(1, 1, 1, a))
 	var say := ""
 	var say_col := UI.BONE
 	if not alive:
 		pass
-	elif venting and sim.vent_in_band:
-		say = "TAP  R2  NOW"
-		say_col = Color(1, 1, 1).lerp(UI.COOL, blink)
-	elif _perfect_t < 1.6:
-		say = "PERFECT VENT"
-		say_col = UI.COOL
-	elif _miss_t < 1.2:
-		say = "TOO EARLY" if sim.heat > T.vent_band_hi else "MISSED"
-		say_col = UI.RED
 	elif over:
 		say = "CANNON LOCKED  -  COOLING"
 		say_col = UI.RED
-	elif _warn_t < 1.0 and sim.cstate == Sim.Cannon.CHARGING:
-		say = "RELEASE!"
-		say_col = UI.RED.lerp(UI.BONE, blink)
 	elif _cough_t < 1.2:
 		say = "DASH NEEDS HEAT"
 		say_col = UI.DIM
+	elif venting:
+		pass
 	elif sim.phase == Sim.Phase.FIGHT or sim.phase == Sim.Phase.INTRO:
 		if not _used["charge"]:
-			say = "HOLD  R2  TO CHARGE     LET GO TO FIRE"
+			say = "HOLD  R2  TO CHARGE,  LET GO TO FIRE"
 		elif not _used["aim"]:
 			say = "HOLD  L2  TO AIM"
 		elif not _used["vent"] and sim.heat > 50.0 and sim.cstate == Sim.Cannon.IDLE:
-			say = "HOLD  X  TO VENT     TAP  R2  IN THE BAND"
+			say = "HOLD  X  TO VENT,  TAP  R2  IN THE BAND"
 		elif not _used["dash"] and sim.heat >= T.dash_heat and sim.wave >= 1:
-			say = "A  DASHES     IT BURNS HEAT"
+			say = "A  DASHES,  AND BURNS HEAT"
 	if say != "":
-		UI.text_shadow(self, Vector2(mid.x, bo.y - 44.0 * s), say, 26.0 * s, Color(say_col, a), HORIZONTAL_ALIGNMENT_CENTER)
+		UI.text_shadow(self, Vector2(right, bo.y - 44.0 * s), say, 23.0 * s, Color(say_col, a), HORIZONTAL_ALIGNMENT_RIGHT)
 	# ---- the wave banner and the count of what is left
 	if _banner_t < 3.0:
 		var k := clampf(_banner_t / 0.25, 0.0, 1.0) * clampf((3.0 - _banner_t) / 0.6, 0.0, 1.0)

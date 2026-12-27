@@ -8,6 +8,7 @@ extends RefCounted
 ##   still       robots do not walk
 ##   dummy=7     put one robot 7 m in front of her (dummy=7,2 for two; cut=arm_l+leg_r to remove limbs)
 ##   heat=80     start with the cannon this hot
+##   set=vent_rate:6,walk_speed:3     tuning values for this visit only (not saved)
 ##   play=30-150:trig,0-999:aim     hold controls between frames of the fight
 ##               (trig aim vent zoom dash cancel swap fwd back left right lookl lookr lookup lookdown)
 ##   shot=/tmp/a.png frames=200     desktop only: save a picture at that frame and quit
@@ -40,7 +41,7 @@ func _init(main: Node) -> void:
 		if bits.size() == 2 and span.size() == 2:
 			_plan.append([int(span[0]), int(span[1]), bits[1]])
 	_on = skip_title or _god or _dummy != "" or not _plan.is_empty() or G.arg("nowaves") != "" or G.arg("heat") != "" \
-		or G.arg("still") != ""
+		or G.arg("still") != "" or G.arg("set") != ""
 	if _shot != "":
 		RenderingServer.render_loop_enabled = false
 
@@ -59,6 +60,10 @@ func on_begin() -> void:
 		sim.T.robot_drag = 0.0
 	if G.arg("heat") != "":
 		sim.heat = float(G.arg("heat"))
+	for pair in G.arg("set").split(",", false):
+		var kv := pair.split(":")
+		if kv.size() == 2:
+			sim.T.set(kv[0], float(kv[1]))
 	if _dummy != "":
 		sim.waves_on = false
 		sim.phase = Sim.Phase.FIGHT

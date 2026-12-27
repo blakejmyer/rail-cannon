@@ -18,6 +18,7 @@ func _init() -> void:
 	_limb_loss()
 	_wave_order()
 	_restart()
+	_room_and_camera()
 	_bot_clears_room()
 	print("\n%d checks, %d failed" % [_checks, _fails])
 	quit(1 if _fails > 0 else 0)
@@ -410,6 +411,45 @@ func _restart() -> void:
 	s.reset()
 	ok(s.phase == Sim.Phase.INTRO and s.hp == 100.0 and s.heat == 0.0 and s.robots.is_empty() and s.wave == -1,
 		"a restart puts everything back")
+
+
+func _room_and_camera() -> void:
+	print("room and camera")
+	var s := new_sim()
+	var w := s.world
+	# the rib on the west wall at z = 0 stands 1.05 m out of it
+	var hit := w.ray(Vector3(-15.0, 1.5, 0.0), Vector3(-1, 0, 0), 20.0)
+	near(hit["dist"], 5.0 - World.RIB_FOOT, 0.001, "a beam stops at the foot of a rib")
+	ok(hit["kind"] == "wall", "and scars it as it would a wall")
+	var beside := w.ray(Vector3(-15.0, 1.5, 3.0), Vector3(-1, 0, 0), 20.0)
+	near(beside["dist"], 5.0, 0.001, "between two ribs it reaches the wall")
+	var p := w.resolve(Vector3(-19.4, 0, 0.1), s.T.player_radius, false)
+	ok(p.x >= -World.HALF_X + World.RIB_FOOT + s.T.player_radius - 0.001 or absf(p.z) >= 0.75 + s.T.player_radius - 0.001,
+		"she cannot stand inside a rib")
+	# out in the open the camera hangs back at its full length and level with her shoulder
+	s.pos = Vector3(0, 0, 4.0)
+	s.hull_yaw = 0.0
+	s.turret_yaw = 0.0
+	s.cam_yaw = 0.0
+	s.cam_pitch = 0.0
+	var c := Controls.new()
+	run(s, c, 1.0)
+	near(s.cam_arm, s.T.cam_dist, 0.01, "in the open the camera hangs back 3.6 m")
+	near(s.cam_lift, 0.0, 0.001, "and does not climb")
+	# with her back against the south wall there is no room behind her
+	s.pos = Vector3(4.0, 0, World.HALF_Z - s.T.player_radius)
+	run(s, c, 1.0)
+	ok(s.cam_arm < 0.5, "with her back to a wall the camera closes in (%.2f m)" % s.cam_arm)
+	near(s.cam_lift, s.T.cam_lift, 0.001, "and climbs to look over her helmet")
+	ok(absf(s.cam_pos.x) < World.HALF_X - 0.13 and absf(s.cam_pos.z) < World.HALF_Z - 0.13, "without leaving the room")
+	# the same against a rib and against a wreck
+	s.pos = Vector3(-World.HALF_X + World.RIB_FOOT + s.T.player_radius, 0, 0.0)
+	s.cam_yaw = -PI * 0.5
+	s.hull_yaw = -PI * 0.5
+	s.turret_yaw = -PI * 0.5
+	run(s, c, 1.0)
+	ok(Sim.dir_of(s.cam_yaw).x > 0.99, "(facing east, away from the west wall)")
+	ok(s.cam_pos.x > -World.HALF_X + World.RIB_FOOT + 0.13, "against a rib the camera stays in front of it")
 
 
 func _bot_clears_room() -> void:

@@ -363,11 +363,12 @@ def make_cannon():
 def make_astronaut():
     # two footsteps in ankle-deep water: a thud, a slosh, drops falling back
     for i, k in enumerate([1.0, 0.9]):
-        thud = np.sin(sweep(92 * k, 50 * k, 0.1)) * ad(0.1, 0.003, 0.035)
-        slosh = filt(noise(0.3), lo=600 * k, hi=4800, order=1) * ad(0.3, 0.012, 0.07)
+        thud = np.sin(sweep(110 * k, 58 * k, 0.12)) * ad(0.12, 0.003, 0.04)
+        plunge = filt(noise(0.3), lo=180, hi=950 * k, order=1) * ad(0.3, 0.008, 0.09)
+        slosh = filt(noise(0.4), lo=600 * k, hi=4800, order=1) * ad(0.4, 0.02, 0.12)
         drops = grains(0.42, 9, 1800, 0.006, 0.35, 0.7)
-        clank = partials(0.12, [880 * k, 1430 * k], [0.03, 0.02]) * 0.12
-        save('step%d' % (i + 1), reverb(mix(thud * 1.1, slosh * 0.55, at(drops, 0.06), clank), 0.22, 1.4, 0.3), 0.8)
+        clank = partials(0.12, [880 * k, 1430 * k], [0.03, 0.02]) * 0.1
+        save('step%d' % (i + 1), reverb(mix(thud * 0.8, plunge * 1.3, slosh * 0.8, at(drops, 0.08), clank), 0.22, 1.4, 0.3), 0.8)
     # the thruster dash, and the cough when it has no heat to burn
     jet = filt(noise(0.7), lo=280, hi=5200, order=1) * ad(0.7, 0.008, 0.17, 0.08)
     tone = filt(saw(sweep(330, 85, 0.6)), hi=1800) * ad(0.6, 0.006, 0.16, 0.05) * 0.5

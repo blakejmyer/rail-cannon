@@ -94,6 +94,7 @@ func _process(dt: float) -> void:
 	pad.poll()
 	if pad.connected():
 		_had_pad = true
+	menu.lines_now = view.render_height
 	sim.aim_assist_on = G.settings["aim_assist"]
 	sim.invert_y = G.settings["invert_y"]
 	if pad.needs_setup() and not setup.visible and mode != Mode.BOOT:
@@ -227,12 +228,13 @@ func _watch_speed(dt: float) -> void:
 		_slow_t = 0.0
 		return
 	_fps = lerpf(_fps, 1.0 / dt, 0.05)
-	if _fps < 50.0 and view.render_height > 360 and G.arg("lines") == "":
+	if _fps < 50.0 and view.render_height > 288 and G.arg("lines") == "" and not G.lines_chosen:
 		_slow_t += dt
 		if _slow_t > 3.0:
+			# 448 lines, then 360, then 288: never saved, so the next visit starts sharp again
+			_slow_t = 0.0
 			G.auto_lowered = true
-			G.settings["render_height"] = 360
-			view.set_height(360)
+			view.set_height(360 if view.render_height > 360 else 288)
 	else:
 		_slow_t = 0.0
 

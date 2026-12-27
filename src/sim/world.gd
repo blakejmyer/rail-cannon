@@ -32,9 +32,38 @@ var wrecks: Array[Dictionary] = [
 	{"pos": Vector2(11.5, -6.5), "half": Vector2(1.8, 2.5), "yaw": 0.6, "height": 2.9, "kind": 3},
 ]
 
+## The ribs that climb the walls and lean in over the hall: base (on the wall,
+## at water level), inward (unit, into the room) and width.
+var ribs: Array[Dictionary] = []
+## How far the foot of a rib stands out of its wall, and how high it is solid.
+## Above that it leans in over the hall, well out of reach.
+const RIB_FOOT := 1.05
+const RIB_SOLID_HEIGHT := 8.0
+
+## Every box that stops a walker, a beam and the camera: the wrecks and the
+## feet of the ribs.
+var solids: Array[Dictionary] = []
+
 var player_start := Vector3(-11.0, 0.0, 9.5)
 ## Facing north-east, toward the middle pipe.
 var player_start_yaw := -0.75
+
+
+func _init() -> void:
+	for z: float in [-12.0, -6.0, 0.0, 6.0, 12.0]:
+		ribs.append({"base": Vector3(-HALF_X, 0, z), "inward": Vector3(1, 0, 0), "width": 1.0})
+	for x: float in [-16.0, -8.0, 0.0, 8.0, 16.0]:
+		ribs.append({"base": Vector3(x, 0, HALF_Z), "inward": Vector3(0, 0, -1), "width": 1.0})
+	for x2: float in [-5.2, 5.65]:
+		ribs.append({"base": Vector3(x2, 0, -HALF_Z), "inward": Vector3(0, 0, 1), "width": 0.8})
+	ribs.append({"base": Vector3(HALF_X, 0, 1.9), "inward": Vector3(-1, 0, 0), "width": 0.8})
+	solids.append_array(wrecks)
+	for rb: Dictionary in ribs:
+		var inward: Vector3 = rb["inward"]
+		var c: Vector3 = (rb["base"] as Vector3) + inward * RIB_FOOT * 0.5
+		var half_w: float = float(rb["width"]) * 0.75
+		var half := Vector2(RIB_FOOT * 0.5, half_w) if absf(inward.x) > 0.5 else Vector2(half_w, RIB_FOOT * 0.5)
+		solids.append({"pos": Vector2(c.x, c.z), "half": half, "yaw": 0.0, "height": RIB_SOLID_HEIGHT, "rib": true})
 
 
 func pipe_centre_y(i: int) -> float:
@@ -97,11 +126,11 @@ func ray(origin: Vector3, dir: Vector3, max_dist: float) -> Dictionary:
 				best = inner["dist"]
 				normal = inner["normal"]
 				kind = "pipe"
-	for wr: Dictionary in wrecks:
+	for wr: Dictionary in solids:
 		var r := _ray_box(origin, dir, wr)
 		if r.x >= 0.0 and r.x < best:
 			best = r.x
-			kind = "wreck"
+			kind = "wall" if wr.has("rib") else "wreck"
 			normal = _box_normal(origin + dir * r.x, wr)
 	return {"dist": best, "pos": origin + dir * best, "normal": normal, "kind": kind}
 
@@ -223,11 +252,11 @@ func _box_normal(p: Vector3, wr: Dictionary) -> Vector3:
 
 # ---------------------------------------------------------------- walking
 
-## Pushes a standing circle out of the walls and the wrecks. Robots pass
-## through the pipe mouths; she does not.
+## Pushes a standing circle out of the walls, the wrecks and the feet of the
+## ribs. Robots pass through the pipe mouths; she does not.
 func resolve(p: Vector3, radius: float, pipes_open: bool) -> Vector3:
 	var out := p
-	for wr: Dictionary in wrecks:
+	for wr: Dictionary in solids:
 		out = _push_from_box(out, radius, wr)
 	var in_pipe := -1
 	if pipes_open:
@@ -299,11 +328,11 @@ func _push_from_box(p: Vector3, radius: float, wr: Dictionary) -> Vector3:
 	return Vector3(pos.x + lx * c + lz * s, p.y, pos.y - lx * s + lz * c)
 
 
-## How far a robot at p should lean sideways to walk round the wrecks on its
-## way along dir (unit, on the ground). Returns a steering push to add to dir.
+## How far a robot at p should lean sideways to walk round the wrecks and rib
+## feet on its way along dir (unit, on the ground). Returns a steering push to add to dir.
 func steer_round(p: Vector3, dir: Vector3, radius: float, look: float) -> Vector3:
 	var push := Vector3.ZERO
-	for wr: Dictionary in wrecks:
+	for wr: Dictionary in solids:
 		var pos: Vector2 = wr["pos"]
 		var half: Vector2 = wr["half"]
 		var rr := half.length() * 0.85 + radius

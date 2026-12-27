@@ -53,6 +53,7 @@ var cam_side_k := 1.0
 var aim_k := 0.0
 var zoom_k := 0.0
 var cam_arm := 3.6
+var cam_lift := 0.0
 var cam_pos := Vector3.ZERO
 var cam_fov := 60.0
 var cam_aspect := 2.1
@@ -152,6 +153,7 @@ func reset() -> void:
 	aim_k = 0.0
 	zoom_k = 0.0
 	cam_arm = T.cam_dist
+	cam_lift = 0.0
 	cstate = Cannon.IDLE
 	heat = 0.0
 	charge_t = 0.0
@@ -794,12 +796,23 @@ func _update_camera(dt: float) -> void:
 	var shoulder := pivot + r * side
 	var want := lerpf(T.cam_dist, T.aim_dist, aim_k)
 	var back := world.ray(shoulder, -f, want + 0.35)
-	var room := maxf(float(back["dist"]) - 0.35, 0.45)
+	var gap := float(back["dist"])
+	var room := maxf(gap - 0.35, clampf(gap - 0.13, 0.0, 0.3))
 	if dt <= 0.0:
 		cam_arm = minf(want, room)
 	else:
 		cam_arm = minf(move_toward(cam_arm, want, dt * 5.0), room)
-	cam_pos = shoulder - f * cam_arm
+	# with something close behind her the camera would sit on her helmet, so
+	# it climbs and looks over it instead. It keeps looking the same way, so
+	# the crosshair does not move.
+	var lift_want := T.cam_lift * (1.0 - smoothstep(0.8, 2.0, cam_arm))
+	cam_lift = lift_want if dt <= 0.0 else move_toward(cam_lift, lift_want, dt * 3.0)
+	var top := shoulder + Vector3(0, cam_lift, 0)
+	var arm := cam_arm
+	if cam_lift > 0.01:
+		var gap2 := float(world.ray(top, -f, cam_arm + 0.35)["dist"])
+		arm = minf(arm, maxf(gap2 - 0.35, clampf(gap2 - 0.13, 0.0, 0.3)))
+	cam_pos = top - f * arm
 	cam_pos.y = maxf(cam_pos.y, 0.3)
 	cam_fov = lerpf(lerpf(T.cam_fov, T.aim_fov, aim_k), T.zoom_fov, zoom_k)
 

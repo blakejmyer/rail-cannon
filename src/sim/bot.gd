@@ -50,17 +50,29 @@ func think(dt: float) -> Controls:
 		c.look.y = clampf(ep * 9.0, -1.0, 1.0)
 		var on := sim.aim_robot == target.id and (sim.aim_part == "head" or sim.aim_part == "core")
 		want_fire = on
-		# keep a gap: walk backward away from it, toward the open middle
+		# keep a gap: walk backward away from it, but not into a wall. The
+		# further out she is, the harder the open middle pulls.
+		var out := Vector3(sim.pos.x, 0, sim.pos.z)
+		var home := -out.normalized() * clampf((out.length() - 4.0) / 5.0, 0.0, 1.3)
+		var go := Vector3.ZERO
 		if near < 7.0:
 			var away := sim.pos - target.pos
 			away.y = 0.0
-			away = away.normalized()
-			var home := -sim.pos.normalized() * 0.5 if sim.pos.length() > 9.0 else Vector3.ZERO
-			var go := (away + home).normalized()
+			go = away.normalized() + home
+		elif near > 9.0:
+			go = home
+		if go.length() > 0.3:
+			go = go.normalized()
 			c.move = Vector2(go.dot(Sim.right_of(sim.cam_yaw)), go.dot(Sim.dir_of(sim.cam_yaw)))
 		if danger != null and _dash_wait <= 0.0 and sim.heat >= sim.T.dash_heat and sim.dash_cd <= 0.0:
 			c.dash = true
 			_dash_wait = 1.5
+	else:
+		# nothing to shoot: walk back to the open middle
+		var out2 := Vector3(sim.pos.x, 0, sim.pos.z)
+		if out2.length() > 4.0:
+			var go2 := -out2.normalized()
+			c.move = Vector2(go2.dot(Sim.right_of(sim.cam_yaw)), go2.dot(Sim.dir_of(sim.cam_yaw)))
 	match sim.cstate:
 		Sim.Cannon.IDLE:
 			var safe := near > 8.0

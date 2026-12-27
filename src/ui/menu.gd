@@ -28,6 +28,8 @@ var panel: PadPanel
 ## Why the game paused itself, shown above the menu.
 var reason := ""
 var stats := {}
+## How many lines the 3D picture is drawn at right now.
+var lines_now := 448
 
 var _sel := 0
 var _t := 0.0
@@ -149,8 +151,9 @@ func _process(dt: float) -> void:
 					1: G.settings["invert_y"] = not G.settings["invert_y"]
 					2: G.settings["readout"] = not G.settings["readout"]
 					3:
-						G.settings["render_height"] = 360 if int(G.settings["render_height"]) == 448 else 448
+						G.settings["render_height"] = {448: 360, 360: 288}.get(lines_now, 448)
 						G.auto_lowered = false
+						G.lines_chosen = true
 						lines_changed.emit()
 				G.save_settings()
 		Page.PAD:
@@ -204,7 +207,7 @@ func _draw() -> void:
 		Page.OPTIONS:
 			_shade(0.62)
 			_heading(s, "OPTIONS", "")
-			var lines := int(G.settings["render_height"])
+			var lines := lines_now
 			var values := [_on_off(G.settings["aim_assist"]), _on_off(G.settings["invert_y"]), _on_off(G.settings["readout"]),
 				"%d LINES%s" % [lines, "  (LOWERED: SLOW FRAMES)" if G.auto_lowered else ""]]
 			_list(s, OPTION_ITEMS, values, mid.x, 270.0 * s)
@@ -212,11 +215,11 @@ func _draw() -> void:
 		Page.PAD:
 			_shade(0.62)
 			_heading(s, "CONTROLLER", "A  SET UP THE BUTTONS AGAIN      B  BACK")
-			var y := 180.0 * s
+			var y := 176.0 * s
 			for row: Array in CONTROLS:
 				UI.text(self, Vector2(mid.x - 16.0 * s, y), row[0], 18.0 * s, UI.AMBER, HORIZONTAL_ALIGNMENT_RIGHT)
 				UI.text(self, Vector2(mid.x + 16.0 * s, y), row[1], 18.0 * s, UI.BONE)
-				y += 27.0 * s
+				y += 25.0 * s
 		Page.CLEAR:
 			_draw_clear(s, mid, bottom)
 

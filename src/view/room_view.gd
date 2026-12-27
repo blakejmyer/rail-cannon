@@ -136,16 +136,9 @@ func _collar(k: MeshKit, centre: Vector2, r: float, block: Rect2i, at: Callable,
 
 ## The bent ribs: each climbs its wall and leans in over the hall.
 func _ribs(k: MeshKit) -> void:
-	var hx := World.HALF_X
-	var hz := World.HALF_Z
 	k.paint(Color(0.74, 0.72, 0.66))
-	for z: float in [-12.0, -6.0, 0.0, 6.0, 12.0]:
-		_rib(k, Vector3(-hx, 0, z), Vector3(1, 0, 0), 1.0)
-	for x: float in [-16.0, -8.0, 0.0, 8.0, 16.0]:
-		_rib(k, Vector3(x, 0, hz), Vector3(0, 0, -1), 1.0)
-	for x2: float in [-5.2, 5.65]:
-		_rib(k, Vector3(x2, 0, -hz), Vector3(0, 0, 1), 0.8)
-	_rib(k, Vector3(hx, 0, 1.9), Vector3(-1, 0, 0), 0.8)
+	for rb: Dictionary in world.ribs:
+		_rib(k, rb["base"], rb["inward"], rb["width"])
 
 
 func _rib(k: MeshKit, base: Vector3, inward: Vector3, width: float) -> void:

@@ -15,9 +15,10 @@ const PANEL := Color(0.05, 0.04, 0.03, 0.72)
 const INK := Color(0.07, 0.06, 0.05)
 
 
-## Pixels per design unit: the HUD is laid out for a window 780 units tall.
+## Pixels per design unit: the HUD is laid out for a window 700 units tall,
+## which keeps the smallest words about 2 mm high on a 6-inch phone.
 static func scale(ci: CanvasItem) -> float:
-	return ci.get_viewport_rect().size.y / 780.0
+	return ci.get_viewport_rect().size.y / 700.0
 
 
 static func text(ci: CanvasItem, pos: Vector2, s: String, size: float, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT,

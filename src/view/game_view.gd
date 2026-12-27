@@ -443,6 +443,13 @@ func _cannon_fx(sim: Sim, dt: float) -> void:
 		_:
 			if h > 0.5:
 				_smoke_acc += dt * (h - 0.45) * 14.0
+	# hot metal makes the air above it waver
+	if h > 0.35:
+		var cb2 := cannon.global_transform
+		for i in 2:
+			var along := -0.2 - 0.5 * i + 0.08 * sin(_t * (7.0 + i * 3.0))
+			fx.glow(cb2 * Vector3(0.03 * sin(_t * 11.0 + i), 0.24 + 0.05 * sin(_t * 9.0 + i * 2.0), along), 0.3,
+				Color(1.0, 0.45, 0.15, 0.1 * (h - 0.3)), Fx.FRAME_HAZE, _t * (0.6 + 0.3 * i))
 	while _smoke_acc >= 1.0:
 		_smoke_acc -= 1.0
 		var dark := sim.cstate == Sim.Cannon.OVERHEAT

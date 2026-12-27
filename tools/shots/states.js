@@ -75,21 +75,11 @@ async function start(g) {
 	await until(g, 'venting', (s) => s.cannon === 'VENTING');
 	await g.wait(900);
 	await shot(g, '09_venting');
-	await until(g, 'the band', (s) => s.heat <= 39.0);
-	await shot(g, '10_vent_band');
-	await g.pad({ buttons: { [B.x]: 1, [B.r2]: 1 } });
-	await until(g, 'the perfect vent', (s) => s.vents >= 1);
-	await g.wait(250);
-	await shot(g, '11_vent_perfect');
 	await g.pad({});
-	await g.wait(800);
-	// overheat: a rail and then a pulse on top of it
+	await g.wait(600);
+	// overheat: a rail fired on top of what is left
 	await g.pad({ buttons: { [B.r2]: 1 } });
 	await until(g, 'stage 3 again', (s) => s.stage === 3 && s.cannon === 'CHARGING');
-	await g.pad({});
-	await until(g, 'that beam to end', (s) => s.cannon === 'IDLE' && s.shots >= 2);
-	await g.pad({ buttons: { [B.r2]: 1 } });
-	await until(g, 'stage 1 again', (s) => s.stage >= 1 && s.cannon === 'CHARGING');
 	await g.pad({});
 	await until(g, 'overheat', (s) => s.cannon === 'OVERHEAT');
 	await g.wait(900);
@@ -115,6 +105,19 @@ async function start(g) {
 	await g.pad({});
 	await g.wait(400);
 	await shot(g, '14_tuning');
+	errors = errors.concat(await g.close());
+
+	// the vent, slowed down so the bright band can be photographed: hold X,
+	// then tap R2 while the heat is inside the band
+	g = await play('nowaves=1&heat=64&set=vent_rate:5');
+	await start(g);
+	await g.pad({ buttons: { [B.x]: 1 } });
+	await until(g, 'the band', (s) => s.cannon === 'VENTING' && s.heat <= 39.0);
+	await shot(g, '10_vent_band');
+	await g.pad({ buttons: { [B.x]: 1, [B.r2]: 1 } });
+	await until(g, 'the perfect vent', (s) => s.vents >= 1);
+	await g.wait(300);
+	await shot(g, '11_vent_perfect');
 	errors = errors.concat(await g.close());
 
 	// a lance through a limb
