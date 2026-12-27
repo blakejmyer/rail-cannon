@@ -15,6 +15,8 @@ CACHE="${GODOT_CACHE:-$PWD/.godot-bin}"
 TEMPLATES="$HOME/.local/share/godot/export_templates/${VERSION}.stable"
 OUT=build/web
 mkdir -p "$TEMPLATES" "$OUT"
+# keep the editor from importing its own output
+touch build/.gdignore
 
 GODOT="${GODOT:-}"
 if [ -z "$GODOT" ]; then

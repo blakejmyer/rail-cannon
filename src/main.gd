@@ -251,5 +251,5 @@ func _tell_page(dt: float) -> void:
 		"cannon": Sim.Cannon.keys()[sim.cstate], "stage": sim.stage, "heat": snappedf(sim.heat, 0.1), "hp": snappedf(sim.hp, 0.1),
 		"wave": sim.wave, "robots": live, "kills": sim.kills, "shots": sim.shots, "fps": int(round(_fps)),
 		"draws": st["draws"], "tris": st["tris"], "lines": view.render_height, "pad": G.pad.name, "frames": _frames,
-		"limbs": sim.limbs_cut, "vents": sim.perfect_vents, "time": snappedf(sim.time, 0.01),
+		"limbs": sim.limbs_cut, "vents": sim.perfect_vents, "time": snappedf(sim.time, 0.01), "started": G.started(),
 	}))

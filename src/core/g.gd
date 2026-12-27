@@ -85,6 +85,19 @@ func js(code: String) -> Variant:
 	return JavaScriptBridge.eval(code, true)
 
 
+## A yes or no from the page. The browser hands a JavaScript true back as the
+## number 1, so the answer is read loosely.
+func js_yes(code: String, otherwise := false) -> bool:
+	if not is_web:
+		return otherwise
+	var v: Variant = JavaScriptBridge.eval(code, true)
+	if v is bool:
+		return v
+	if v is int or v is float:
+		return float(v) != 0.0
+	return otherwise
+
+
 ## An option from the page address (?name=value) or, on desktop, from the
 ## command line after "--" (--name=value). Empty when not given.
 func arg(key: String) -> String:
@@ -105,19 +118,15 @@ func tell_ready() -> void:
 
 ## True once the player has tapped the page's start cover (always, off the web).
 func started() -> bool:
-	if not is_web:
-		return true
-	return js("window.rc ? !!window.rc.started : true") == true
+	return js_yes("window.rc ? !!window.rc.started : true", true)
 
 
 func page_hidden() -> bool:
-	if not is_web:
-		return false
-	return js("window.rc ? !!window.rc.hidden : false") == true
+	return js_yes("window.rc ? !!window.rc.hidden : false")
 
 
 func standalone() -> bool:
-	return is_web and js("window.rc ? window.rc.standalone() : false") == true
+	return js_yes("window.rc ? !!window.rc.standalone() : false")
 
 
 ## Shows text in a box on the page with a Copy button: a tap is the only thing

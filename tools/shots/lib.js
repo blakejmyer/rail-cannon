@@ -48,7 +48,7 @@ async function open(opts = {}) {
 	});
 	const context = await browser.newContext({
 		viewport: opts.viewport || { width: 844, height: 390 },
-		deviceScaleFactor: opts.scale || 2,
+		deviceScaleFactor: opts.scale || 1,
 		hasTouch: true,
 		isMobile: false,
 	});
