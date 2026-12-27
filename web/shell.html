@@ -149,6 +149,11 @@ window.rc = {
 		window.AudioContext = Tracked;
 		if (window.webkitAudioContext) window.webkitAudioContext = Tracked;
 	}
+	// An iPhone keeps web audio silent while its ring switch is off, unless
+	// the page says its sound is the point, as a game's is.
+	try {
+		if (navigator.audioSession) navigator.audioSession.type = 'playback';
+	} catch (e) { /* older Safari: the ring switch decides */ }
 	const cover = document.getElementById('cover');
 	const go = document.getElementById('go');
 	const bar = document.querySelector('#bar b');

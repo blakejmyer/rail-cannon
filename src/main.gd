@@ -22,6 +22,11 @@ var mode := Mode.BOOT
 var _frames := 0
 var _dead_t := 0.0
 var _slow_t := 0.0
+var _slow_n := 0
+## The frame rate and picture size the speed watch last stepped down from.
+var _slow_from := 0.0
+var _slow_height := 0
+var _watch_done := false
 var _fps := 60.0
 var _state_t := 0.0
 var _had_pad := false
@@ -226,17 +231,38 @@ func _setup_done(_saved: bool) -> void:
 func _watch_speed(dt: float) -> void:
 	if mode != Mode.PLAY or dt <= 0.0:
 		_slow_t = 0.0
+		_slow_n = 0
 		return
 	_fps = lerpf(_fps, 1.0 / dt, 0.05)
-	if _fps < 50.0 and view.render_height > 288 and G.arg("lines") == "" and not G.lines_chosen:
-		_slow_t += dt
-		if _slow_t > 3.0:
-			# 448 lines, then 360, then 288: never saved, so the next visit starts sharp again
-			_slow_t = 0.0
-			G.auto_lowered = true
-			view.set_height(360 if view.render_height > 360 else 288)
-	else:
+	if _watch_done or G.arg("lines") != "" or G.lines_chosen:
+		return
+	if _fps >= 50.0:
 		_slow_t = 0.0
+		_slow_n = 0
+		return
+	_slow_t += dt
+	_slow_n += 1
+	if _slow_t <= 3.0:
+		return
+	# the plain average over these three seconds: steadier than the smoothed reading
+	var rate := _slow_n / _slow_t
+	_slow_t = 0.0
+	_slow_n = 0
+	if _slow_from > 0.0 and rate < _slow_from * 1.1:
+		# the smaller picture bought nothing, so drawing is not what holds the
+		# frame rate down (a phone in Low Power Mode shows 30 a second whatever
+		# the load): take the sharper picture back and leave it alone
+		_watch_done = true
+		view.set_height(_slow_height)
+		G.auto_lowered = view.render_height < int(G.settings["render_height"])
+	elif view.render_height > 288:
+		# 448 lines, then 360, then 288: never saved, so the next visit starts sharp again
+		_slow_from = rate
+		_slow_height = view.render_height
+		G.auto_lowered = true
+		view.set_height(360 if view.render_height > 360 else 288)
+	else:
+		_watch_done = true
 
 
 ## A few facts for the browser tests, on the page as window.rc.state.
