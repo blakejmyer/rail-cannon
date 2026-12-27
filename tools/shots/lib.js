@@ -62,6 +62,17 @@ async function open(opts = {}) {
 	});
 	page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
 	await page.addInitScript((standard) => {
+		// count the sounds the game starts, by length, so a test can tell which played
+		window.__audio = { starts: 0, byLength: {} };
+		if (window.AudioBufferSourceNode) {
+			const start = AudioBufferSourceNode.prototype.start;
+			AudioBufferSourceNode.prototype.start = function (...args) {
+				window.__audio.starts++;
+				const d = this.buffer ? this.buffer.duration.toFixed(2) : '?';
+				window.__audio.byLength[d] = (window.__audio.byLength[d] || 0) + 1;
+				return start.apply(this, args);
+			};
+		}
 		window.__pad = { axes: [0, 0, 0, 0], buttons: new Array(17).fill(0), on: false };
 		const fake = () => ({
 			id: standard ? 'Backbone One (STANDARD GAMEPAD)' : 'Mystery Pad (Vendor: 1234 Product: abcd)',

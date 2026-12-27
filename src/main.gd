@@ -67,6 +67,7 @@ func _ready() -> void:
 	menu.restart.connect(_begin_play)
 	menu.remap.connect(func() -> void: setup.begin())
 	menu.lines_changed.connect(func() -> void: view.set_height(int(G.settings["render_height"])))
+	menu.cue.connect(sound.cue)
 	setup.finished.connect(_setup_done)
 	if G.arg("bot") != "":
 		bot = Bot.new(sim)

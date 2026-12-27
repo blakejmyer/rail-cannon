@@ -9,6 +9,8 @@ signal resume
 signal restart
 signal remap
 signal lines_changed
+## A small sound is wanted: "move", "ok" or "back".
+signal cue(kind: String)
 
 enum Page { NONE, TITLE, PAUSE, TUNING, OPTIONS, PAD, CLEAR }
 
@@ -97,6 +99,11 @@ func _process(dt: float) -> void:
 		step = held
 	if _page_t < 0.25:
 		return
+	if page != Page.TITLE and page != Page.CLEAR:
+		if back or menu_btn:
+			cue.emit("back")
+		elif ok or (step != 0 and page == Page.TUNING):
+			cue.emit("ok" if ok else "move")
 	match page:
 		Page.TITLE:
 			if panel != null:
@@ -161,8 +168,10 @@ func _process(dt: float) -> void:
 func _move(up: bool, down: bool, count: int) -> void:
 	if up:
 		_sel = (_sel + count - 1) % count
+		cue.emit("move")
 	elif down:
 		_sel = (_sel + 1) % count
+		cue.emit("move")
 
 
 func _leave(to_item: int) -> void:
