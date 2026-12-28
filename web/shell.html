@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+		<meta name="apple-mobile-web-app-capable" content="yes">
+		<meta name="mobile-web-app-capable" content="yes">
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+		<meta name="apple-mobile-web-app-title" content="RailCannon">
+		<meta name="theme-color" content="#000000">
+		<link rel="manifest" href="manifest.json">
+		<link rel="apple-touch-icon" href="icon-180.png">
+		<link rel="icon" type="image/png" href="icon-180.png">
+		<title>$GODOT_PROJECT_NAME</title>
+		<style>
+@font-face { font-family: "Chakra Petch"; src: url(font.ttf); font-weight: 600; font-display: swap; }
+html, body {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	width: 100%;
+	height: 100%;
+	background: #000;
+	color: #e8dcc8;
+	overflow: hidden;
+	overscroll-behavior: none;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+	-webkit-touch-callout: none;
+	-webkit-tap-highlight-color: transparent;
+	font: 600 15px/1.5 "Chakra Petch", ui-monospace, Menlo, Consolas, monospace;
+}
+#canvas { display: block; margin: 0; padding: 0; border: 0; }
+#canvas:focus { outline: none; }
+/* measures the notch and rounded corners for the game's HUD */
+#safe {
+	position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden;
+	padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+#cover {
+	position: fixed; inset: 0; z-index: 100;
+	display: flex; flex-direction: column; align-items: center; justify-content: center;
+	background: radial-gradient(ellipse at 50% 60%, #2a2118 0%, #0b0907 70%, #000 100%);
+	letter-spacing: .22em; text-align: center; cursor: pointer;
+}
+#cover.loaded { background: rgba(6, 5, 4, .82); }
+#cover h1 { margin: 0 0 6px; font-size: clamp(30px, 8vw, 72px); letter-spacing: .3em; color: #f2b632; text-indent: .3em; }
+#cover h1 i { font-style: normal; color: #e8dcc8; }
+#cover p { margin: 0; font-size: clamp(11px, 2.2vw, 16px); color: #9a8e7c; }
+#bar { width: min(52vw, 420px); height: 6px; margin: 26px 0 14px; background: #2b241c; border: 1px solid #4a3f31; }
+#bar b { display: block; height: 100%; width: 0; background: #f2b632; transition: width .2s; }
+#go { margin-top: 4px; color: #e8dcc8; }
+#cover.loaded #go { animation: blink 1.2s steps(2) infinite; color: #f2b632; }
+#cover.loaded #bar { visibility: hidden; }
+#hint { position: absolute; bottom: max(18px, env(safe-area-inset-bottom)); left: 0; right: 0; font-size: 11px; color: #6f6557; letter-spacing: .14em; }
+@keyframes blink { 50% { opacity: .3; } }
+#turn {
+	position: fixed; inset: 0; z-index: 200; display: none;
+	align-items: center; justify-content: center; flex-direction: column;
+	background: #000; letter-spacing: .2em; text-align: center; color: #f2b632;
+}
+#turn span { font-size: 54px; display: block; margin-bottom: 12px; animation: tilt 1.6s ease-in-out infinite; }
+@keyframes tilt { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
+@media (orientation: portrait) and (pointer: coarse) { #turn { display: flex; } }
+#fail { display: none; max-width: 80vw; margin-top: 18px; padding: 12px 16px; border: 1px solid #9b3943; background: #3a1d22; color: #f0d8d8; letter-spacing: .04em; }
+#copybox {
+	position: fixed; inset: 0; z-index: 150; display: none; align-items: center; justify-content: center;
+	background: rgba(0, 0, 0, .78);
+}
+#copybox div { width: min(82vw, 520px); }
+#copybox textarea {
+	width: 100%; height: 46vh; box-sizing: border-box; padding: 10px; background: #14110d; color: #e8dcc8;
+	border: 1px solid #4a3f31; font: 13px/1.5 ui-monospace, Menlo, monospace; -webkit-user-select: text; user-select: text;
+}
+#copybox button {
+	margin: 10px 8px 0 0; padding: 10px 18px; background: #f2b632; color: #14110d; border: 0;
+	font: 600 14px "Chakra Petch", ui-monospace, monospace; letter-spacing: .14em;
+}
+#copybox button.ghost { background: #2b241c; color: #e8dcc8; }
+		</style>
+		$GODOT_HEAD_INCLUDE
+	</head>
+	<body>
+		<canvas id="canvas" tabindex="0">Your browser does not support the canvas tag.</canvas>
+		<noscript>RailCannon needs JavaScript.</noscript>
+		<div id="safe"></div>
+
+		<div id="cover">
+			<h1>RAIL<i>CANNON</i></h1>
+			<p>ONE ROOM. ONE CANNON. ONE SHOT AT A TIME.</p>
+			<div id="bar"><b></b></div>
+			<p id="go">LOADING</p>
+			<div id="fail"></div>
+			<p id="hint">LANDSCAPE &middot; CONTROLLER &middot; ADD TO HOME SCREEN FOR FULL SCREEN</p>
+		</div>
+		<div id="turn"><div><span>&#9645;</span>TURN YOUR PHONE SIDEWAYS</div></div>
+		<div id="copybox"><div>
+			<textarea id="copytext" readonly></textarea>
+			<button id="copygo">COPY</button><button id="copyclose" class="ghost">CLOSE</button>
+		</div></div>
+
+		<script src="$GODOT_URL"></script>
+		<script>
+const GODOT_CONFIG = $GODOT_CONFIG;
+const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+const engine = new Engine(GODOT_CONFIG);
+
+// What the game reads from the page (see src/core/g.gd).
+window.rc = {
+	loaded: false,      // the engine is running behind the cover
+	started: false,     // the player has tapped the cover, so sound may play
+	hidden: false,      // the tab or app is in the background
+	params: new URLSearchParams(location.search),
+	contexts: [],
+	insets: function () {
+		const s = getComputedStyle(document.getElementById('safe'));
+		return [s.paddingLeft, s.paddingTop, s.paddingRight, s.paddingBottom].map(parseFloat).join(',');
+	},
+	standalone: function () {
+		return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+	},
+	padInfo: function () {
+		const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+		const out = [];
+		for (let i = 0; i < pads.length; i++) {
+			if (pads[i]) out.push(pads[i].index + '|' + pads[i].mapping + '|' + pads[i].id);
+		}
+		return out.join('\n');
+	},
+	showCopy: function (text) {
+		document.getElementById('copytext').value = text;
+		document.getElementById('copybox').style.display = 'flex';
+	},
+};
+
+(function () {
+	// Browsers keep a page silent until it is tapped, and a controller button
+	// does not count, so the game loads behind the cover and the tap that
+	// removes it also starts the sound.
+	const Native = window.AudioContext || window.webkitAudioContext;
+	if (Native) {
+		const Tracked = function (opts) {
+			const c = new Native(opts);
+			window.rc.contexts.push(c);
+			return c;
+		};
+		Tracked.prototype = Native.prototype;
+		window.AudioContext = Tracked;
+		if (window.webkitAudioContext) window.webkitAudioContext = Tracked;
+	}
+	// An iPhone keeps web audio silent while its ring switch is off, unless
+	// the page says its sound is the point, as a game's is.
+	try {
+		if (navigator.audioSession) navigator.audioSession.type = 'playback';
+	} catch (e) { /* older Safari: the ring switch decides */ }
+	const cover = document.getElementById('cover');
+	const go = document.getElementById('go');
+	const bar = document.querySelector('#bar b');
+	const fail = document.getElementById('fail');
+	const canvas = document.getElementById('canvas');
+
+	function resume() {
+		window.rc.contexts.forEach(function (c) { if (c.state !== 'running') c.resume(); });
+	}
+	function start() {
+		if (!window.rc.loaded || window.rc.started) return;
+		resume();
+		window.rc.started = true;
+		cover.remove();
+		canvas.focus();
+	}
+	cover.addEventListener('pointerdown', start);
+	window.addEventListener('keydown', function (e) {
+		if (!e.metaKey && !e.ctrlKey) start();
+	}, true);
+	// iOS suspends the sound when the app is left: wake it on the next touch
+	window.addEventListener('pointerdown', resume, true);
+	document.addEventListener('visibilitychange', function () {
+		window.rc.hidden = document.hidden;
+		if (!document.hidden) resume();
+	});
+	document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+	document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+
+	document.getElementById('copyclose').addEventListener('click', function () {
+		document.getElementById('copybox').style.display = 'none';
+		canvas.focus();
+	});
+	document.getElementById('copygo').addEventListener('click', function () {
+		const t = document.getElementById('copytext');
+		t.focus();
+		t.select();
+		t.setSelectionRange(0, 99999);
+		const done = function () { document.getElementById('copygo').textContent = 'COPIED'; };
+		if (navigator.clipboard && navigator.clipboard.writeText) {
+			navigator.clipboard.writeText(t.value).then(done, function () { document.execCommand('copy'); done(); });
+		} else {
+			document.execCommand('copy');
+			done();
+		}
+	});
+
+	function showFailure(err) {
+		console.error(err);
+		fail.style.display = 'block';
+		fail.textContent = (err && err.message) ? err.message : String(err);
+		go.textContent = 'COULD NOT START';
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+	if (missing.length !== 0) {
+		showFailure('This browser is missing: ' + missing.join(', '));
+		return;
+	}
+	engine.startGame({
+		'onProgress': function (current, total) {
+			if (current > 0 && total > 0) bar.style.width = Math.round(current / total * 100) + '%';
+		},
+	}).then(function () {
+		// the game says when its own warm-up is done (rc.ready), then the tap is offered
+		bar.style.width = '100%';
+		const wait = setInterval(function () {
+			if (!window.rc.ready) return;
+			clearInterval(wait);
+			window.rc.loaded = true;
+			cover.classList.add('loaded');
+			go.textContent = 'TAP TO START';
+			if (window.rc.params.has('nocover')) start();
+		}, 50);
+	}, showFailure);
+}());
+		</script>
+	</body>
+</html>
