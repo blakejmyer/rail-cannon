@@ -1,7 +1,8 @@
-// Screenshots of every state the plan asks for, from the real web build in
-// Chromium at phone landscape size, played through the simulated gamepad:
-// idle, aiming, each charge stage, the stage 3 beam, venting, overheat, a
-// severed limb, plus the title and the menus.
+// Screenshots of the states of the Heavy Rail gunplay, from the real web
+// build in Chromium at phone landscape size, played through the simulated
+// gamepad: free, ready, a shot, the cycle, a shield cracked and broken,
+// precision, the other shoulder, a reload, empty, blocked by cover, the
+// debug overlay, and the menus.
 //
 //   node tools/shots/states.js [scale]      pictures go to build/shots
 const { open, B } = require('./lib');
@@ -22,7 +23,7 @@ async function until(g, what, test, ms = 40000) {
 async function shot(g, name) {
 	const s = await state(g);
 	await g.shot(name + '.png');
-	console.log(name.padEnd(16), `${s.mode} ${s.cannon} stage ${s.stage} heat ${s.heat} robots ${s.robots} limbs ${s.limbs} draws ${s.draws} tris ${s.tris}`);
+	console.log(name.padEnd(20), `${s.mode} ${s.view} ${s.cannon} rounds ${s.mag}+${s.reserve} lane ${s.lane} shots ${s.shots} kills ${s.kills} shields ${s.shields} draws ${s.draws} tris ${s.tris}`);
 }
 
 async function play(params) {
@@ -40,107 +41,130 @@ async function start(g) {
 	await until(g, 'her to settle', (s) => s.time > 1.0);
 }
 
+// One press of the trigger with these other buttons held, then let go.
+async function fire(g, held = { [B.l2]: 1 }) {
+	const before = (await state(g)).shots;
+	await g.pad({ buttons: { ...held, [B.r2]: 1 } });
+	await g.wait(120);
+	await g.pad({ buttons: held });
+	return before;
+}
+
+async function press(g, button, held = {}) {
+	await g.pad({ buttons: { ...held, [button]: 1 } });
+	await g.wait(300);
+	await g.pad({ buttons: held });
+	await g.wait(350);
+}
+
 (async () => {
 	let errors = [];
+	const aim = { [B.l2]: 1 };
 
-	// the title, then one fight against a robot that stands still
-	let g = await play('dummy=9&still=1&god=1');
+	// the title, then a shield carrier that stands still
+	let g = await play('dummy=9&calm=1&god=1&carrier=1&off=0.58');
 	await g.wait(1200);
 	await shot(g, '01_title');
 	await start(g);
-	await shot(g, '02_idle');
-	await g.pad({ buttons: { [B.l2]: 1 } });
-	await g.wait(1500);
-	await shot(g, '03_aiming');
-	await g.pad({ buttons: { [B.l2]: 1, [B.r2]: 1 } });
-	await until(g, 'stage 1', (s) => s.stage === 1);
-	await g.wait(150);
-	await shot(g, '04_stage1');
-	await until(g, 'stage 2', (s) => s.stage === 2);
-	await g.wait(150);
-	await shot(g, '05_stage2');
-	await until(g, 'stage 3', (s) => s.stage === 3);
-	await g.wait(400);
-	await shot(g, '06_stage3');
-	await g.pad({ buttons: { [B.l2]: 1 } });
-	await until(g, 'the beam', (s) => s.cannon === 'BEAM');
-	await g.wait(500);
-	await shot(g, '07_rail_beam');
-	await until(g, 'the beam to end', (s) => s.cannon === 'IDLE');
-	await g.pad({});
-	await g.wait(1200);
-	await shot(g, '08_hot');
-	// vent: hold X, and tap R2 when the heat is inside the bright band
-	await g.pad({ buttons: { [B.x]: 1 } });
-	await until(g, 'venting', (s) => s.cannon === 'VENTING');
+	await shot(g, '02_free');
+	await g.pad({ buttons: aim });
+	await until(g, 'the cannon up', (s) => s.view === 'SHOULDER');
 	await g.wait(900);
-	await shot(g, '09_venting');
-	await g.pad({});
-	await g.wait(600);
-	// overheat: a rail fired on top of what is left
-	await g.pad({ buttons: { [B.r2]: 1 } });
-	await until(g, 'stage 3 again', (s) => s.stage === 3 && s.cannon === 'CHARGING');
-	await g.pad({});
-	await until(g, 'overheat', (s) => s.cannon === 'OVERHEAT');
-	await g.wait(900);
-	await shot(g, '12_overheat');
-	// the pause menu and its tuning page
-	await g.pad({ buttons: { [B.start]: 1 } });
-	await until(g, 'the pause menu', (s) => s.page === 'PAUSE');
-	await g.pad({});
-	await g.wait(500);
-	await shot(g, '13_pause');
+	await shot(g, '03_ready');
+	let n = await fire(g);
+	await until(g, 'the shot', (s) => s.shots === n + 1);
+	await shot(g, '04_shot');
+	await g.wait(330);
+	await shot(g, '05_cycling');
+	await until(g, 'the next round', (s) => s.cannon === 'IDLE');
+	await g.wait(250);
+	await shot(g, '06_shield_cracked');
 	for (let i = 0; i < 2; i++) {
-		await g.pad({ buttons: { [B.down]: 1 } });
-		await g.wait(350);
-		await g.pad({});
-		await g.wait(350);
+		n = await fire(g);
+		await until(g, 'the shot', (s) => s.shots === n + 1);
+		await until(g, 'the next round', (s) => s.cannon === 'IDLE');
+		await g.wait(250);
 	}
-	await g.pad({ buttons: { [B.a]: 1 } });
-	await until(g, 'the tuning page', (s) => s.page === 'TUNING');
-	await g.pad({});
+	await until(g, 'the shield to break', (s) => s.shields === 1);
+	await shot(g, '07_shield_broken');
+	// precision, and its quieter reticle
+	await press(g, B.r1, aim);
+	await until(g, 'precision', (s) => s.view === 'PRECISION');
 	await g.wait(500);
-	await g.pad({ buttons: { [B.right]: 1 } });
-	await g.wait(350);
-	await g.pad({});
-	await g.wait(400);
-	await shot(g, '14_tuning');
-	errors = errors.concat(await g.close());
-
-	// the vent, slowed down so the bright band can be photographed: hold X,
-	// then tap R2 while the heat is inside the band
-	g = await play('nowaves=1&heat=64&set=vent_rate:5');
-	await start(g);
-	await g.pad({ buttons: { [B.x]: 1 } });
-	await until(g, 'the band', (s) => s.cannon === 'VENTING' && s.heat <= 39.0);
-	await shot(g, '10_vent_band');
-	await g.pad({ buttons: { [B.x]: 1, [B.r2]: 1 } });
-	await until(g, 'the perfect vent', (s) => s.vents >= 1);
+	await shot(g, '08_precision');
+	n = await fire(g);
+	await until(g, 'the carrier disabled', (s) => s.kills === 1);
 	await g.wait(300);
-	await shot(g, '11_vent_perfect');
+	await shot(g, '09_disabled');
+	// the magazine is empty: the reload starts itself after the cycle
+	await until(g, 'the reload', (s) => s.cannon === 'RELOADING');
+	await press(g, B.r1, aim);
+	await g.wait(250);
+	await shot(g, '10_reloading');
+	await until(g, 'the reload to finish', (s) => s.cannon === 'IDLE' && s.mag === 4);
+	await press(g, B.r3, aim);
+	await g.wait(500);
+	await shot(g, '11_left_shoulder');
+	await press(g, B.r3, aim);
+	// the pause menu, options and tuning
+	await press(g, B.start);
+	await until(g, 'the pause menu', (s) => s.page === 'PAUSE');
+	await shot(g, '12_pause');
+	for (let i = 0; i < 3; i++) await press(g, B.down);
+	await press(g, B.a);
+	await until(g, 'the options', (s) => s.page === 'OPTIONS');
+	for (let i = 0; i < 5; i++) await press(g, B.down);
+	await press(g, B.a);
+	await shot(g, '13_options');
+	await press(g, B.b);
+	await press(g, B.up);
+	await press(g, B.a);
+	await until(g, 'the tuning page', (s) => s.page === 'TUNING');
+	await press(g, B.right);
+	await shot(g, '14_tuning');
+	await press(g, B.left);
+	await press(g, B.start);
+	await until(g, 'the fight again', (s) => s.mode === 'PLAY');
+	// the debug overlay, switched on in the options just now
+	await g.pad({ buttons: aim });
+	await g.wait(900);
+	n = await fire(g);
+	await until(g, 'the shot', (s) => s.shots === n + 1);
+	await g.wait(500);
+	await shot(g, '15_debug_overlay');
 	errors = errors.concat(await g.close());
 
-	// a lance through a limb
-	g = await play('dummy=8&still=1&god=1');
+	// the last round with nothing spare
+	g = await play('dummy=9&calm=1&god=1&off=0.58&mag=1,0');
 	await start(g);
-	await g.pad({ buttons: { [B.l2]: 1, [B.r2]: 1 } });
-	await until(g, 'stage 2', (s) => s.stage === 2);
-	await g.wait(200);
-	await g.pad({ buttons: { [B.l2]: 1 } });
-	await until(g, 'the limb to come off', (s) => s.limbs >= 1);
-	await g.wait(350);
-	await shot(g, '15_severed_limb');
-	await g.wait(2500);
-	await shot(g, '16_one_arm_less');
+	await g.pad({ buttons: aim });
+	await g.wait(900);
+	n = await fire(g);
+	await until(g, 'empty', (s) => s.cannon === 'EMPTY');
+	await g.wait(900);
+	await shot(g, '16_empty');
 	errors = errors.concat(await g.close());
 
-	// two robots walking in to strike
-	g = await play('dummy=6,9&god=1');
+	// the barrel pushed into a tank: blocked, and a press spends nothing
+	g = await play('nowaves=1&god=1&at=5.0,5.35,0');
 	await start(g);
-	await g.wait(4500);
-	await shot(g, '17_robots_close');
-	await g.wait(2500);
-	await shot(g, '18_slam');
+	await g.pad({ buttons: aim });
+	await g.wait(900);
+	n = await fire(g);
+	await g.wait(150);
+	await shot(g, '17_blocked');
+	const s = await state(g);
+	if (s.shots !== n || s.mag !== 4) throw new Error('a blocked press fired or spent a round: ' + JSON.stringify(s));
+	errors = errors.concat(await g.close());
+
+	// two carriers free to act: one winds up its shot
+	g = await play('dummy=10,13&god=1&carrier=1');
+	await start(g);
+	await g.pad({ buttons: aim });
+	await g.wait(2600);
+	await shot(g, '18_carrier_aiming');
+	await g.wait(1500);
+	await shot(g, '19_bolt');
 	errors = errors.concat(await g.close());
 
 	console.log(errors.length ? 'ERRORS:\n' + errors.slice(0, 20).join('\n') : 'no console errors');

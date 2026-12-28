@@ -255,8 +255,8 @@ func _draw_reticle(s: float, a: float, mid: Vector2) -> void:
 	var empty := sim.mag <= 0 and not reloading
 	var blocked := sim.lane != "clear"
 	# the point: always the exact centre
-	draw_circle(mid, (3.2 if not precise else 2.0) * s, Color(0, 0, 0, 0.6 * q))
-	draw_circle(mid, (2.2 if not precise else 1.4) * s, Color(1, 1, 1, q))
+	draw_circle(mid, (3.4 if not precise else 2.6) * s, Color(0, 0, 0, 0.6 * a))
+	draw_circle(mid, (2.4 if not precise else 1.7) * s, Color(1, 1, 1, a))
 
 	# the two ticks: thrown apart by the shot, they come home as the round seats
 	var age := CannonView.shot_age(sim)

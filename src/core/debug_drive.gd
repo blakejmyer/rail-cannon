@@ -10,6 +10,8 @@ extends RefCounted
 ##   mag=1,0     start with this many rounds loaded and spare
 ##   carrier     the dummies are shield carriers
 ##   calm        the dummies stand still and do nothing
+##   off=0.58    move the dummies this far to her right (under the reticle of the right shoulder)
+##   at=5,5.3,0  put her at x, z facing this many degrees left of north
 ##   set=vent_rate:6,walk_speed:3     tuning values for this visit only (not saved)
 ##   play=30-150:trig,0-999:aim     hold controls between frames of the fight
 ##               (trig aim reload precision sprint swap fwd back left right lookl lookr lookup lookdown)
@@ -43,7 +45,7 @@ func _init(main: Node) -> void:
 		if bits.size() == 2 and span.size() == 2:
 			_plan.append([int(span[0]), int(span[1]), bits[1]])
 	_on = skip_title or _god or _dummy != "" or not _plan.is_empty() or G.arg("nowaves") != "" or G.arg("mag") != "" \
-		or G.arg("still") != "" or G.arg("set") != ""
+		or G.arg("still") != "" or G.arg("set") != "" or G.arg("at") != ""
 	if _shot != "":
 		RenderingServer.render_loop_enabled = false
 
@@ -71,6 +73,12 @@ func on_begin() -> void:
 		var kv := pair.split(":")
 		if kv.size() == 2:
 			sim.T.set(kv[0], float(kv[1]))
+	if G.arg("at") != "":
+		var a := G.arg("at").split(",")
+		sim.pos = Vector3(float(a[0]), 0, float(a[1]))
+		sim.hull_yaw = deg_to_rad(float(a[2])) if a.size() > 2 else 0.0
+		sim.turret_yaw = sim.hull_yaw
+		sim.cam_yaw = sim.hull_yaw
 	if _dummy != "":
 		sim.waves_on = false
 		sim.phase = Sim.Phase.FIGHT
@@ -78,7 +86,7 @@ func on_begin() -> void:
 		for i in dists.size():
 			var r := RobotSim.new(sim, sim.next_id, 0, 0.0, "carrier" if G.arg("carrier") != "" else "scout")
 			sim.next_id += 1
-			var side := (i - (dists.size() - 1) * 0.5) * 2.6
+			var side := (i - (dists.size() - 1) * 0.5) * 2.6 + (float(G.arg("off")) if G.arg("off") != "" else 0.0)
 			r.pos = sim.pos + Sim.dir_of(sim.hull_yaw) * float(dists[i]) + Sim.right_of(sim.hull_yaw) * side
 			r.pos.y = 0.0
 			r.yaw = sim.hull_yaw + PI

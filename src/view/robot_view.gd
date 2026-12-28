@@ -91,7 +91,7 @@ func _ready() -> void:
 	tris = k.tri_count()
 	if kind == "carrier":
 		# a colder steel, a shield on its left arm and the joint that holds it
-		lit.put(&"tint", Color(0.72, 0.8, 0.95))
+		lit.put(&"tint", Vector3(0.62, 0.74, 1.0))
 		var ka := MeshKit.new()
 		ka.uv_scale = 0.9
 		ka.shade = 0.4

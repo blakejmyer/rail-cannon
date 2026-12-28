@@ -112,7 +112,7 @@ func to_world(local: Vector3) -> Vector3:
 func shapes() -> Array:
 	var out: Array = []
 	if kind == "carrier":
-		out.append(["core", to_world(Vector3(0, 1.3, 0)), to_world(Vector3(0, 2.0, 0)), 0.42])
+		out.append(["core", to_world(Vector3(0, 1.12, 0)), to_world(Vector3(0, 2.0, 0)), 0.42])
 		out.append(["core", to_world(Vector3(0, 2.38, -0.12)), to_world(Vector3(0, 2.44, -0.14)), 0.22])
 		if shield:
 			out.append(["actuator", actuator_point(), actuator_point() + Vector3(0, 0.12, 0), 0.2])
@@ -132,7 +132,7 @@ func shapes() -> Array:
 		if has["leg_r"]:
 			out.append(["leg_r", to_world(Vector3(0.4, 0.45, 0.6)), to_world(Vector3(0.45, 0.2, 1.5)), 0.22])
 		return out
-	out.append(["core", to_world(Vector3(0, 1.3, 0)), to_world(Vector3(0, 2.0, 0)), 0.5])
+	out.append(["core", to_world(Vector3(0, 1.15, 0)), to_world(Vector3(0, 2.0, 0)), 0.5])
 	out.append(["head", to_world(Vector3(0, 2.38, -0.16)), to_world(Vector3(0, 2.46, -0.2)), 0.24])
 	var lift := windup_k() if st == St.WINDUP else 0.0
 	if has["arm_l"]:

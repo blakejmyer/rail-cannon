@@ -27,6 +27,8 @@ enum Assist { MANUAL, ASSISTED, LOCK }
 const BORE_UP := 0.157
 const BORE_LENGTH := 1.035
 ## How steeply the cannon hangs when it is not ready.
+## The nearest the cannon will converge on, in metres ahead of her.
+const SWING_NEAR := 6.0
 const CARRY_PITCH := -0.42
 
 var T: Tuning
@@ -996,7 +998,7 @@ func _swing(dt: float) -> void:
 	var want_yaw := hull_yaw
 	var want_pitch := CARRY_PITCH
 	if view != View.FREE and phase != Phase.DEAD:
-		var to := reticle_point - mount()
+		var to := _swing_point() - mount()
 		want_yaw = yaw_of(to)
 		want_pitch = pitch_of(to)
 		# her waist only turns so far: past that the legs must come round
@@ -1014,8 +1016,18 @@ func _swing(dt: float) -> void:
 		cannon_pitch += dp / gap * step_max
 	aligned = false
 	if view != View.FREE:
-		var to2 := reticle_point - mount()
+		var to2 := _swing_point() - mount()
 		aligned = to2.length() > 0.01 and rad_to_deg(cannon_dir().angle_to(to2)) <= T.align
+
+
+## Where the cannon is swung to point: the mark, or, when the mark is on
+## something right in front of her, a point further out along the same line
+## of sight. Without this a wall at arm's length would wrench the barrel
+## round to point at it. The shot itself always goes to the mark.
+func _swing_point() -> Vector3:
+	var d := view_dir()
+	var along := (reticle_point - cam_pos).dot(d)
+	return cam_pos + d * maxf(along, cam_arm + SWING_NEAR)
 
 
 ## Checks the lane a shot would take. First the barrel itself, swept from her
