@@ -1,23 +1,35 @@
 extends SceneTree
 ## Headless checks of the rules: godot --headless --path . --script tools/test/run_tests.gd
 ## Exits 0 when every check passes.
+##
+## The first twelve are the acceptance tests of the Heavy Rail gunplay brief,
+## in its order. The timing ones run at 30, 60 and 120 steps a second.
 
-const DT := 1.0 / 60.0
+const RATES: Array[float] = [30.0, 60.0, 120.0]
 
+var dt := 1.0 / 60.0
 var _fails := 0
 var _checks := 0
 
 
 func _init() -> void:
-	_charge_stages()
-	_heat_totals()
-	_overheat()
-	_vent_band()
-	_dash_cost()
-	_tank_movement()
-	_limb_loss()
+	_raise_and_release()
+	_swap_ten_times()
+	_doorway()
+	_barrel_through_wall()
+	_two_cross()
+	_held_trigger()
+	_buffered_press()
+	_look_during_recoil()
+	_reload_interrupted()
+	_three_in_a_line()
+	_cycle_time()
+	_last_round()
+	_impact_table()
+	_sprint_and_inputs()
+	_strafe_and_twist()
+	_carrier_bolt()
 	_wave_order()
-	_restart()
 	_room_and_camera()
 	_bot_clears_room()
 	print("\n%d checks, %d failed" % [_checks, _fails])
@@ -32,26 +44,78 @@ func ok(cond: bool, what: String) -> void:
 
 
 func near(a: float, b: float, tol: float, what: String) -> void:
-	ok(absf(a - b) <= tol, "%s (got %.3f, want %.3f)" % [what, a, b])
+	ok(absf(a - b) <= tol, "%s (got %.4f, want %.4f)" % [what, a, b])
 
 
+# ------------------------------------------------------------------ helpers
+
+## An empty room: she stands in the middle facing north with nothing about.
 func new_sim() -> Sim:
 	var s := Sim.new(Tuning.new(), 7)
 	s.phase = Sim.Phase.FIGHT       # skip the intro and keep the room empty
 	s.waves_on = false
+	s.assist_profile = Sim.Assist.MANUAL
+	s.world.solids.clear()
+	place(s, Vector3.ZERO, 0.0)
+	s.need_release = false
 	return s
+
+
+func place(s: Sim, at: Vector3, yaw: float) -> void:
+	s.pos = at
+	s.hull_yaw = yaw
+	s.turret_yaw = yaw
+	s.cam_yaw = yaw
+	s.cam_pitch = 0.0
+	settle(s)
+
+
+func settle(s: Sim) -> void:
+	s._update_camera(0.0)
+	s._find_reticle()
+	s._find_lane()
+
+
+func box(s: Sim, x: float, z: float, half_x: float, half_z: float, height: float) -> void:
+	s.world.solids.append({"pos": Vector2(x, z), "half": Vector2(half_x, half_z), "yaw": 0.0, "height": height})
+
+
+func robot(s: Sim, kind: String, at: Vector3, yaw := PI) -> RobotSim:
+	var r := RobotSim.new(s, s.next_id, 0, 0.0, kind)
+	s.next_id += 1
+	r.pos = at
+	r.yaw = yaw            # PI faces south, toward a player in the middle
+	r.st = RobotSim.St.WALK
+	r.frozen = true
+	s.robots.append(r)
+	return r
+
+
+## Turns the view until the centre of the screen is on a point.
+func aim_at(s: Sim, p: Vector3) -> void:
+	for i in 6:
+		var to := p - s.cam_pos
+		s.cam_yaw = Sim.yaw_of(to)
+		s.cam_pitch = Sim.pitch_of(to) - s.recoil_pitch
+		settle(s)
+
+
+## Degrees between the centre of the screen and a point.
+func off_centre(s: Sim, p: Vector3) -> float:
+	return rad_to_deg(s.view_dir().angle_to(p - s.cam_pos))
 
 
 func run(s: Sim, c: Controls, seconds: float) -> Array[Dictionary]:
 	var seen: Array[Dictionary] = []
-	var n := int(round(seconds / DT))
+	var n := int(round(seconds / dt))
 	for i in n:
-		s.step(DT, c)
+		s.step(dt, c)
 		seen.append_array(s.events)
 		s.events.clear()
-		c.dash = false
-		c.cancel = false
 		c.swap = false
+		c.precision = false
+		c.reload = false
+		c.sprint = false
 	return seen
 
 
@@ -70,309 +134,675 @@ func find(evs: Array[Dictionary], t: String) -> Dictionary:
 	return {}
 
 
-# Fires one shot at a stage and returns the events.
-func shoot(s: Sim, stage: int) -> Array[Dictionary]:
-	var c := Controls.new()
-	c.trigger = 1.0
-	var evs := run(s, c, s.T.time_to_stage(stage, s.bonus_ready) + 0.08)
+## Brings the cannon up and waits until a shot could leave.
+func ready(s: Sim, c: Controls) -> void:
+	c.aim = true
 	c.trigger = 0.0
-	evs.append_array(run(s, c, 0.2))
+	run(s, c, 0.5)
+
+
+## One press and release. Returns the events of the press and the next 50 ms.
+func press(s: Sim, c: Controls) -> Array[Dictionary]:
+	c.trigger = 1.0
+	var evs := run(s, c, dt)
+	c.trigger = 0.0
+	evs.append_array(run(s, c, 0.05))
 	return evs
 
 
-func _charge_stages() -> void:
-	print("charge stages")
+# ------------------------------------------------- 1 to 12: the brief's tests
+
+func _raise_and_release() -> void:
+	print("1. raise on a mark and release")
 	var s := new_sim()
 	var c := Controls.new()
-	c.trigger = 1.0
-	run(s, c, 0.3)
-	ok(s.cstate == Sim.Cannon.CHARGING and s.stage == 0, "charging, no stage at 0.3 s")
-	c.trigger = 0.0
-	var evs := run(s, c, 0.1)
-	ok(count(evs, "fizzle") == 1 and s.heat == 0.0 and s.shots == 0, "letting go early fizzles and costs nothing")
-	c.trigger = 1.0
-	run(s, c, 0.65)
-	ok(s.stage == 1, "stage 1 at 0.6 s")
-	run(s, c, 0.8)
-	ok(s.stage == 2, "stage 2 at 1.4 s")
-	evs = run(s, c, 1.0)
-	ok(s.stage == 3, "stage 3 at 2.4 s")
-	evs = run(s, c, 1.3)
-	ok(count(evs, "overcharge_warn") == 1, "holding stage 3 gives a warning")
-	ok(count(evs, "fire") == 1 and find(evs, "fire")["stage"] == 3, "and then fires by itself")
-	s = new_sim()
-	c = Controls.new()
-	c.trigger = 0.3
-	run(s, c, 0.2)
-	ok(s.cstate == Sim.Cannon.IDLE, "a trigger at 0.3 is not a press")
-	c.trigger = 0.4
-	run(s, c, 0.2)
-	ok(s.cstate == Sim.Cannon.CHARGING, "a trigger at 0.4 is")
-	c.trigger = 0.25
-	run(s, c, 0.2)
-	ok(s.cstate == Sim.Cannon.CHARGING, "easing to 0.25 keeps the charge")
-	c.cancel = true
-	evs = run(s, c, 0.05)
-	near(s.heat, 10.0, 0.01, "cancelling adds 10 heat")
-
-
-func _heat_totals() -> void:
-	print("heat")
-	for st in [1, 2, 3]:
-		var s := new_sim()
-		var evs := shoot(s, st)
-		ok(count(evs, "fire") == 1 and find(evs, "fire")["stage"] == st, "stage %d fires" % st)
-		near(s.heat, [25.0, 50.0, 90.0][st - 1], 0.01, "stage %d adds its heat" % st)
-	var s2 := new_sim()
-	shoot(s2, 3)
-	var c := Controls.new()
-	run(s2, c, 1.3)       # beam, then the 0.8 s before cooling starts
-	var t := 0.0
-	while s2.heat > 0.0 and t < 20.0:
-		run(s2, c, 0.1)
-		t += 0.1
-	ok(t > 6.5 and t < 9.0, "a stage 3 shot takes about 8 s to cool by waiting (%.1f s)" % (t + 1.3))
-	# recoil
-	for st in [1, 2, 3]:
-		var s3 := new_sim()
-		s3.pos = Vector3(0, 0, 5)
-		s3.hull_yaw = 0.0
-		s3.turret_yaw = 0.0
-		s3.cam_yaw = 0.0
-		var z := s3.pos.z
-		shoot(s3, st)
-		run(s3, Controls.new(), 1.5)
-		near(s3.pos.z - z, [0.4, 1.2, 3.0][st - 1], 0.12, "stage %d slides her back" % st)
-
-
-func _overheat() -> void:
-	print("overheat")
-	var s := new_sim()
-	shoot(s, 2)
-	var evs := shoot(s, 3)
-	ok(count(evs, "fire") == 1, "a shot that reaches 100 still fires")
-	evs.append_array(run(s, Controls.new(), 1.2))
-	ok(s.cstate == Sim.Cannon.OVERHEAT and count(evs, "overheat") == 1, "then it overheats")
-	var hot_at := s.time - 0.2
-	var c := Controls.new()
-	c.trigger = 1.0
-	run(s, c, 0.3)
-	ok(s.cstate == Sim.Cannon.OVERHEAT, "no firing while overheated")
-	c.trigger = 0.0
-	c.vent = true
-	run(s, c, 0.3)
-	ok(s.cstate == Sim.Cannon.OVERHEAT, "no venting while overheated")
-	c.vent = false
-	var h := s.heat
-	c.dash = true
-	evs = run(s, c, 0.1)
-	ok(count(evs, "dash") == 0 and s.heat >= h - 2.0, "no dashing while overheated")
-	c.move = Vector2(0, 1)
-	run(s, c, 2.0)
-	near(absf(s.speed), s.T.walk_speed * 0.6, 0.02, "she walks at 60%")
-	while s.cstate == Sim.Cannon.OVERHEAT and s.time < 40.0:
-		run(s, c, 0.1)
-	var lasted := s.time - hot_at + s.T.rail_time
-	ok(lasted > 10.0 and lasted < 12.0, "from the shot, overheat lasts about 11 s (%.1f s)" % lasted)
-
-
-func _vent_band() -> void:
-	print("vent")
-	var s := new_sim()
-	shoot(s, 3)
-	run(s, Controls.new(), 1.1)
-	var c := Controls.new()
-	c.vent = true
-	var evs := run(s, c, 0.2)
-	ok(s.cstate == Sim.Cannon.VENTING and s.vent_band, "venting above 50 heat shows the band")
-	c.move = Vector2(0, 1)
+	# a board 15 m off with the mark on its face
+	box(s, 0.0, -15.5, 4.0, 0.5, 4.0)
+	var mark := Vector3(1.5, 1.6, -15.0)
+	aim_at(s, mark)
+	c.aim = true
+	s.step(dt, c)
+	ok(s.view != Sim.View.FREE, "the cannon is ready on the step aim is pressed")
+	ok(count(s.events, "ready_up") == 1, "and says so at once, for the reticle")
 	run(s, c, 0.5)
-	near(s.speed, 0.0, 0.01, "she cannot move while venting")
-	var t := 0.7
-	while s.cstate == Sim.Cannon.VENTING and t < 10.0:
-		run(s, c, 0.05)
-		t += 0.05
-	ok(t < 3.0 and s.heat == 0.0, "a full vent clears stage 3 in under 3 s (%.2f s)" % t)
-	# the perfect tap
-	s = new_sim()
-	shoot(s, 3)
-	run(s, Controls.new(), 1.1)
-	var r := RobotSim.new(s, 1, 0, 0.0)
-	r.pos = s.pos + Vector3(1.8, 0, 0)
-	r.st = RobotSim.St.WALK
-	s.robots.append(r)
-	c = Controls.new()
-	c.vent = true
-	while not s.vent_in_band:
-		run(s, c, DT)
-	c.trigger = 1.0
-	evs = run(s, c, 0.05)
-	ok(count(evs, "vent_perfect") == 1 and s.heat == 0.0, "tapping R2 in the band clears all heat")
-	ok(r.st == RobotSim.St.DOWN, "and the steam knocks a robot down")
-	ok(s.cstate == Sim.Cannon.IDLE and s.bonus_ready, "and the next charge is primed")
-	c.vent = false
-	c.trigger = 0.0
-	run(s, c, 0.1)
-	s.robots.clear()
-	c.trigger = 1.0
-	run(s, c, 0.6 * 0.7 + 0.05)
-	ok(s.stage == 1, "the next charge is 30% faster")
-	# the mistimed tap
-	s = new_sim()
-	shoot(s, 3)
-	run(s, Controls.new(), 1.1)
-	c = Controls.new()
-	c.vent = true
-	run(s, c, 0.3)
-	c.trigger = 1.0
-	evs = run(s, c, 0.05)
-	ok(count(evs, "vent_miss") == 1 and s.vent_slow, "tapping outside the band slows the vent")
-	c.trigger = 0.0
-	var h := s.heat
-	run(s, c, 1.0)
-	near(h - s.heat, 20.0, 0.5, "to 20 a second")
-	# letting go early
-	c.vent = false
-	run(s, c, 0.1)
-	ok(s.cstate == Sim.Cannon.IDLE and s.heat > 0.0, "letting go stops the vent early")
-
-
-func _dash_cost() -> void:
-	print("dash")
-	var s := new_sim()
-	var c := Controls.new()
-	c.dash = true
-	var evs := run(s, c, 0.1)
-	ok(count(evs, "dash") == 0 and count(evs, "dash_cough") == 1, "a cold cannon only coughs")
-	s = new_sim()
-	s.pos = Vector3(0, 0, 5)
-	s.hull_yaw = 0.0
-	s.turret_yaw = 0.0
-	s.cam_yaw = 0.0
-	shoot(s, 2)
-	run(s, Controls.new(), 0.6)
-	var start := s.pos
-	c = Controls.new()
-	c.move = Vector2(1, 0)
-	c.dash = true
-	evs = run(s, c, 0.02)
-	ok(count(evs, "dash") == 1, "a hot cannon dashes")
-	near(s.heat, 25.0, 0.5, "the dash burns 25 heat")
-	c.move = Vector2.ZERO
-	run(s, c, 0.6)
-	near((s.pos - start).length(), 4.0, 0.35, "and carries her 4 m")
-	ok(s.pos.x - start.x > 3.4, "in the stick's direction")
-	c.dash = true
-	evs = run(s, c, 0.05)
-	ok(count(evs, "dash") == 0, "not again inside 1.2 s")
-
-
-func _tank_movement() -> void:
-	print("tank movement")
-	var s := new_sim()
-	s.pos = Vector3(0, 0, 0)
-	s.hull_yaw = 0.0
-	s.turret_yaw = 0.0
-	s.cam_yaw = 0.0
-	var c := Controls.new()
-	c.move = Vector2(0, 1)
-	run(s, c, 0.25)
-	ok(s.speed > 0.6 and s.speed < 1.6, "she builds up speed (%.2f after 0.25 s)" % s.speed)
+	ok(off_centre(s, mark) < 0.15, "raised: the mark is still at the centre (%.3f deg off)" % off_centre(s, mark))
+	near(s.cam_fov, s.T.ready_fov, 0.01, "the view has closed to the ready field")
+	c.aim = false
 	run(s, c, 0.5)
-	near(s.speed, 2.2, 0.02, "top speed 2.2")
-	c.move = Vector2.ZERO
-	run(s, c, 0.2)
-	ok(s.speed > 0.3, "she slides when the stick is let go")
+	ok(off_centre(s, mark) < 0.15, "lowered: the mark is still at the centre (%.3f deg off)" % off_centre(s, mark))
+	near(s.cam_fov, s.T.cam_fov, 0.01, "the view has opened again")
+
+
+func _swap_ten_times() -> void:
+	print("2. swap shoulder ten times at 15 m")
+	var s := new_sim()
+	var c := Controls.new()
+	box(s, 0.0, -15.5, 4.0, 0.5, 4.0)
+	var mark := Vector3(0.0, 1.5, -15.0)
+	ready(s, c)
+	aim_at(s, mark)
+	var worst := 0.0
+	for i in 10:
+		c.swap = true
+		run(s, c, 0.4)
+		worst = maxf(worst, off_centre(s, mark))
+		near(s.side_k, -1.0 if i % 2 == 0 else 1.0, 0.001, "swap %d settled on the %s shoulder" % [i + 1, "left" if i % 2 == 0 else "right"])
+	ok(worst < 0.15, "the mark came back to the centre every time (worst %.4f deg)" % worst)
+	near(s.shoulder, 1.0, 0.001, "ten swaps end on the shoulder they began on")
+	c.aim = false
 	run(s, c, 0.3)
-	near(s.speed, 0.0, 0.01, "and stops inside 0.35 s")
-	c.move = Vector2(1, 0)
+	c.swap = true
+	run(s, c, 0.3)
+	c.aim = true
 	run(s, c, 0.4)
-	near(rad_to_deg(absf(s.hull_yaw)), 44.0, 3.0, "her legs turn at 110 degrees a second")
-	# reversing while aiming
-	s = new_sim()
-	s.pos = Vector3(0, 0, 0)
-	s.hull_yaw = 0.0
-	s.turret_yaw = 0.0
-	s.cam_yaw = 0.0
-	c = Controls.new()
-	c.aim = true
-	c.move = Vector2(0, -1)
-	run(s, c, 1.5)
-	ok(absf(s.hull_yaw) < 0.1 and s.pos.z > 0.8 and s.speed < 0.0, "stick back while aiming backs her up")
-	# the cannon lags the camera
-	s = new_sim()
-	c = Controls.new()
+	near(s.side_k, -1.0, 0.001, "the shoulder chosen is kept between raises")
+
+
+func _doorway() -> void:
+	print("3. aim past a doorway from both sides")
+	for side: float in [1.0, -1.0]:
+		var s := new_sim()
+		var c := Controls.new()
+		# a wall across the room at z = -4 with a gap from x = -0.8 to 0.8
+		box(s, -6.8, -4.0, 6.0, 0.15, 4.0)
+		box(s, 6.8, -4.0, 6.0, 0.15, 4.0)
+		var far := robot(s, "scout", Vector3(0.0, 0, -14.0))
+		s.shoulder = side
+		var blocked := 0
+		var crossed := 0
+		var late := 0
+		var fired := 0
+		# she walks across behind the gap, always aiming through it at the far robot
+		for i in 30:
+			place(s, Vector3(-1.5 + i * 0.1, 0, -1.6), 0.0)
+			c.aim = true
+			c.trigger = 0.0
+			run(s, c, 0.4)
+			aim_at(s, far.core_point())
+			far.alive = true
+			s.mag = 4
+			s.wstate = Sim.Weapon.IDLE
+			s.next_shot_t = 0.0
+			run(s, c, 0.15)
+			var lane := s.lane
+			var before := s.mag
+			var evs := press(s, c)
+			var shot := find(evs, "shot")
+			if lane != "clear":
+				blocked += 1
+				if not shot.is_empty() or s.mag != before or count(evs, "blocked") != 1:
+					crossed += 1
+				# stepping clear afterwards must not let that press go
+				place(s, Vector3(0.0, 0, -1.6), 0.0)
+				aim_at(s, far.core_point())
+				if count(run(s, c, 0.5), "shot") > 0:
+					late += 1
+			elif not shot.is_empty():
+				fired += 1
+				var first: Dictionary = (shot["contacts"] as Array)[0]
+				var reach := ((first["pos"] as Vector3) - (shot["from"] as Vector3)).length()
+				if s.world.ray(shot["from"], shot["dir"], reach - 0.3)["kind"] != "none":
+					crossed += 1
+		var name := "right" if side > 0.0 else "left"
+		ok(blocked > 0 and fired > 0, "%s shoulder: some places were blocked (%d) and some clear (%d)" % [name, blocked, fired])
+		ok(crossed == 0, "%s shoulder: no round crossed the wall and no blocked press spent one" % name)
+		ok(late == 0, "%s shoulder: a blocked press never fired after stepping clear" % name)
+
+
+func _barrel_through_wall() -> void:
+	print("4. barrel through a thin wall at 3 m")
+	var s := new_sim()
+	var c := Controls.new()
+	# a thin wall the barrel reaches through, and a robot 3 m off beyond it
+	box(s, 0.0, -0.95, 3.0, 0.04, 3.0)
+	var r := robot(s, "scout", Vector3(0.4, 0, -3.0))
+	ready(s, c)
+	aim_at(s, r.core_point())
+	run(s, c, 0.2)
+	ok(s.muzzle().z < -0.99, "the muzzle is beyond the wall (z %.2f)" % s.muzzle().z)
+	ok(s.lane == "mount", "the sweep from the mount finds the wall (lane: %s)" % s.lane)
+	var evs := press(s, c)
+	ok(count(evs, "shot") == 0 and s.mag == s.T.mag_size, "the press fires nothing and spends nothing")
+	ok(count(evs, "blocked") == 1, "one blocked cue for the press")
+	ok(r.alive, "the robot beyond the wall is untouched")
+
+
+func _two_cross() -> void:
+	print("5. two enemies cross")
+	for who: int in [Sim.Assist.MANUAL, Sim.Assist.ASSISTED]:
+		var s := new_sim()
+		var c := Controls.new()
+		s.assist_profile = who
+		var a := robot(s, "scout", Vector3(-1.2, 0, -12.0))
+		var b := robot(s, "scout", Vector3(1.4, 0, -16.0))
+		aim_at(s, Vector3(0.0, 1.6, -12.0))
+		var held := s.reticle_point
+		c.aim = true
+		var after_raise := Vector2.ZERO
+		var steps := int(2.0 / dt)
+		for i in steps:
+			a.pos.x += 1.2 * dt
+			b.pos.x -= 1.4 * dt
+			s.step(dt, c)
+			s.events.clear()
+			if i == int(0.3 / dt):
+				after_raise = Vector2(s.cam_yaw, s.cam_pitch)
+		var later := rad_to_deg((Vector2(s.cam_yaw, s.cam_pitch) - after_raise).length())
+		if who == Sim.Assist.MANUAL:
+			ok(s.corrections == 0, "manual: no correction")
+			ok(off_centre(s, held) < 0.15, "manual: the point that was under the mark is still under it after the raise (%.3f deg off)" % off_centre(s, held))
+			ok(later < 0.001, "manual: the view does not turn while they cross")
+		else:
+			ok(s.corrections == 1, "assisted: one correction as the cannon comes up (%d)" % s.corrections)
+			ok(s.assist_turned <= s.T.assist_cap + 0.001 and s.assist_turned > 0.1, "of no more than %.1f deg (%.2f)" % [s.T.assist_cap, s.assist_turned])
+			ok(later < 0.001, "and nothing after it while they cross (%.4f deg)" % later)
+		# precision never jumps to a new target
+		c.precision = true
+		run(s, c, 0.3)
+		var before2 := Vector2(s.cam_yaw, s.cam_pitch)
+		for i in int(1.0 / dt):
+			a.pos.x -= 1.2 * dt
+			b.pos.x += 1.4 * dt
+			s.step(dt, c)
+			s.events.clear()
+		ok(rad_to_deg((Vector2(s.cam_yaw, s.cam_pitch) - before2).length()) < 0.01, "%s in precision: the view stays where it was put" % ("manual" if who == Sim.Assist.MANUAL else "assisted"))
+
+
+func _held_trigger() -> void:
+	print("6. hold the trigger")
+	var s := new_sim()
+	var c := Controls.new()
+	ready(s, c)
+	c.trigger = 1.0
+	var evs := run(s, c, s.T.cycle * 3.0 + 0.3)
+	ok(count(evs, "shot") == 1, "held across three cycles: exactly one shot (%d)" % count(evs, "shot"))
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	c2.trigger = 1.0
+	run(s2, c2, 0.3)
+	c2.aim = true
+	var evs2 := run(s2, c2, 1.5)
+	ok(count(evs2, "shot") == 0 and s2.mag == s2.T.mag_size, "held before raising: no shot")
+
+
+func _buffered_press() -> void:
+	print("7. a press just before the cannon is ready")
+	for rate in RATES:
+		dt = 1.0 / rate
+		for early: float in [0.06, 0.15]:
+			for cancel: bool in [false, true]:
+				var s := new_sim()
+				var c := Controls.new()
+				ready(s, c)
+				press(s, c)
+				var t0 := s.last_shot_t
+				# wait until `early` before the next round is ready, then press
+				while s.time + dt < t0 + s.T.cycle - early - 0.00001:
+					s.step(dt, c)
+				s.events.clear()
+				c.trigger = 1.0
+				var evs := run(s, c, dt)
+				c.trigger = 0.0
+				if cancel:
+					c.aim = false
+				evs.append_array(run(s, c, 0.4))
+				var n := count(evs, "shot")
+				var what := "%d a second, pressed %d ms early%s" % [int(rate), int(early * 1000.0), ", then aim let go" if cancel else ""]
+				if early < s.T.buffer and not cancel:
+					ok(n == 1, "%s: fires once" % what)
+					near(s.last_shot_t - t0, s.T.cycle, dt + 0.0001, "  on the step the round is ready")
+				else:
+					ok(n == 0, "%s: no shot" % what)
+	dt = 1.0 / 60.0
+	# during the raise, too
+	var s3 := new_sim()
+	var c3 := Controls.new()
+	c3.aim = true
+	run(s3, c3, s3.T.min_raise - 0.05)
+	c3.trigger = 1.0
+	var evs3 := run(s3, c3, dt)
+	c3.trigger = 0.0
+	evs3.append_array(run(s3, c3, 0.3))
+	ok(count(evs3, "shot") == 1, "pressed 50 ms before the raise is done: fires once")
+	near(s3.last_shot_t - s3.raise_t, s3.T.min_raise, dt + 0.0001, "  %d ms after raising" % int(s3.T.min_raise * 1000.0))
+
+
+func _look_during_recoil() -> void:
+	print("8. move the look stick during recoil")
+	for rate in RATES:
+		dt = 1.0 / rate
+		var s := new_sim()
+		var c := Controls.new()
+		ready(s, c)
+		c.trigger = 1.0
+		s.step(dt, c)
+		c.trigger = 0.0
+		ok(s.shots == 1, "%d a second: a shot is away" % int(rate))
+		var yaw0 := s.cam_yaw
+		var pitch0 := s.cam_pitch
+		c.look = Vector2(0.6, 0.4)
+		var peak := 0.0
+		var n := int(round(0.3 / dt))
+		for i in n:
+			s.step(dt, c)
+			peak = maxf(peak, rad_to_deg(s.recoil_pitch))
+		# what the stick alone should have done in that time
+		var T := s.T
+		var k := pow((c.look.length() - T.stick_deadzone) / (1.0 - T.stick_deadzone), T.stick_curve)
+		var out := c.look.normalized() * k
+		var want_yaw := yaw0 - out.x * deg_to_rad(T.stick_h) * T.ready_look * n * dt
+		var want_pitch := pitch0 + out.y * deg_to_rad(T.stick_v) * T.ready_look * n * dt
+		near(peak, T.recoil, 0.12, "  the view kicked up about %.1f deg" % T.recoil)
+		ok(absf(rad_to_deg(s.recoil_pitch)) < 0.0001, "  and the kick is gone by 300 ms")
+		var err := rad_to_deg(Vector2(wrapf(s.cam_yaw - want_yaw, -PI, PI), s.cam_pitch - want_pitch).length())
+		ok(err < 0.1, "  the view is where the stick put it (%.4f deg off)" % err)
+	dt = 1.0 / 60.0
+
+
+func _reload_interrupted() -> void:
+	print("9. interrupt a reload before and after the rounds change hands")
+	for after: bool in [false, true]:
+		var s := new_sim()
+		var c := Controls.new()
+		ready(s, c)
+		press(s, c)
+		run(s, c, 1.0)
+		press(s, c)
+		run(s, c, 1.0)
+		var total := s.T.mag_size + s.T.reserve
+		c.reload = true
+		var evs := run(s, c, s.T.reload_partial * (0.8 if after else 0.4))
+		ok(s.wstate == Sim.Weapon.RELOADING, "a reload is under way")
+		var mag0 := s.mag
+		s.hurt(1.0, Vector3(0, 0, 1), -1)
+		c.trigger = 1.0
+		evs.append_array(run(s, c, dt))
+		c.trigger = 0.0
+		ok(count(evs, "shot") == 0, "%s: no shot from the press that follows the hit" % ("after" if after else "before"))
+		ok(s.mag + s.reserve == total - 2, "  magazine and spare still add up to what was not fired (%d + %d)" % [s.mag, s.reserve])
+		if after:
+			ok(s.mag == s.T.mag_size and s.wstate == Sim.Weapon.RELOADING, "  the rounds are in, and the seating is still to do")
+			var left := s.reload_len - s.reload_t
+			c.trigger = 1.0
+			var evs2 := run(s, c, dt)
+			c.trigger = 0.0
+			ok(count(evs2, "shot") == 0, "  no shot before it seats")
+			evs2.append_array(run(s, c, s.T.stun_time + left + 0.1))
+			ok(s.wstate == Sim.Weapon.IDLE and count(evs2, "reload_done") == 1, "  it finishes seating by itself")
+			ok(count(evs, "reload_transfer") + count(evs2, "reload_transfer") == 1, "  the rounds changed hands once")
+		else:
+			ok(s.mag == mag0 and s.mag == s.T.mag_size - 2 and s.wstate == Sim.Weapon.IDLE, "  the counts are untouched and the reload is off")
+			ok(count(evs, "reload_transfer") == 0 and count(evs, "reload_cancel") == 1, "  nothing changed hands")
+			run(s, c, 0.6)
+			c.reload = true
+			run(s, c, s.T.reload_partial + 0.1)
+			ok(s.mag == s.T.mag_size and s.mag + s.reserve == total - 2, "  asked again, it reloads in full")
+	# a full magazine, and no spare rounds
+	var s3 := new_sim()
+	var c3 := Controls.new()
+	c3.reload = true
+	ok(count(run(s3, c3, 0.2), "reload_start") == 0, "no reload on a full magazine")
+	s3.mag = 2
+	s3.reserve = 0
+	c3.reload = true
+	ok(count(run(s3, c3, 0.2), "reload_start") == 0, "no reload with nothing spare")
+	# asked for during the cycle: it waits for the round to seat
+	var s4 := new_sim()
+	var c4 := Controls.new()
+	ready(s4, c4)
+	press(s4, c4)
+	c4.reload = true
+	var evs4 := run(s4, c4, 0.3)
+	ok(count(evs4, "reload_start") == 0, "a reload asked for during the cycle waits")
+	evs4 = run(s4, c4, s4.T.cycle)
+	ok(count(evs4, "reload_start") == 1, "and starts when the cycle ends")
+	near(s4.reload_len, s4.T.reload_partial, 0.001, "a reload with rounds left is the short one")
+
+
+func _three_in_a_line() -> void:
+	print("10. line up three soft targets")
+	var s := new_sim()
+	var c := Controls.new()
+	var a := robot(s, "scout", Vector3(0.6, 0, -8.0))
+	var b := robot(s, "scout", Vector3(0.6, 0, -11.0))
+	var d := robot(s, "scout", Vector3(0.6, 0, -14.0))
+	ready(s, c)
+	aim_at(s, a.core_point())
+	run(s, c, 0.2)
+	var evs := press(s, c)
+	var shot := find(evs, "shot")
+	ok(not a.alive and not b.alive and d.alive, "the first two are disabled, the third is untouched")
+	ok(count(evs, "robot_hit") == 2, "each of the two was hit once")
+	ok((shot["contacts"] as Array).size() == 2, "the shot records two contacts, in order")
+	ok(s.best_multi == 2, "and counts as a double")
+	# a shield first stops everything behind it
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	var car := robot(s2, "carrier", Vector3(0.6, 0, -8.0))
+	var behind := robot(s2, "scout", Vector3(0.6, 0, -11.0))
+	ready(s2, c2)
+	aim_at(s2, car.core_point())
+	run(s2, c2, 0.2)
+	ok(s2.lane_zone == "shield", "head on, a carrier shows its shield (%s)" % s2.lane_zone)
+	var evs2 := press(s2, c2)
+	ok(car.alive and behind.alive and count(evs2, "robot_hit") == 1, "a shield first: nothing behind it is hit")
+	# a carrier's core, from the side, lets the shot on to one more
+	var s3 := new_sim()
+	var c3 := Controls.new()
+	var car3 := robot(s3, "carrier", Vector3(0.6, 0, -8.0), PI * 0.5)
+	var behind3 := robot(s3, "scout", Vector3(0.6, 0, -11.0))
+	ready(s3, c3)
+	aim_at(s3, car3.core_point())
+	run(s3, c3, 0.2)
+	press(s3, c3)
+	ok(not car3.alive and not behind3.alive, "a carrier's core from the side: it and the one behind are disabled")
+
+
+func _cycle_time() -> void:
+	print("11. time the cycle")
+	for rate in RATES:
+		dt = 1.0 / rate
+		var s := new_sim()
+		var c := Controls.new()
+		ready(s, c)
+		# press every other step: the next shot leaves on the first press that may
+		var times: Array[float] = []
+		var latch := -1.0
+		for i in int(1.2 / dt) + 4:
+			c.trigger = 1.0 if i % 2 == 0 else 0.0
+			s.step(dt, c)
+			for e in s.events:
+				if e["t"] == "shot":
+					times.append(e["time"])
+				elif e["t"] == "latch" and latch < 0.0:
+					latch = s.time
+			s.events.clear()
+		ok(times.size() == 2, "%d a second: two shots in 1.2 s of pressing" % int(rate))
+		if times.size() == 2:
+			ok(times[1] - times[0] >= s.T.cycle - 0.0001 and times[1] - times[0] <= s.T.cycle + 2.0 * dt + 0.0001,
+				"  the second left %.0f ms after the first" % ((times[1] - times[0]) * 1000.0))
+			ok(latch >= times[0] + s.T.cycle - 0.0001 and latch <= times[0] + s.T.cycle + dt + 0.0001,
+				"  the latch sounded when the round was ready (%.0f ms)" % ((latch - times[0]) * 1000.0))
+	dt = 1.0 / 60.0
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	ready(s2, c2)
+	press(s2, c2)
+	run(s2, c2, s2.T.cycle * 0.5 - 0.05)
+	near(s2.cycle_k(), 0.5, 0.03, "halfway through, the HUD's cycle reads half")
+
+
+func _last_round() -> void:
+	print("12. the last round with nothing spare")
+	var s := new_sim()
+	var c := Controls.new()
+	s.mag = 1
+	s.reserve = 0
+	ready(s, c)
+	var evs := press(s, c)
+	evs.append_array(run(s, c, 4.0))
+	ok(count(evs, "shot") == 1 and s.wstate == Sim.Weapon.EMPTY, "after it the cannon is empty and stays empty")
+	ok(count(evs, "latch") == 0, "no ready sound")
+	ok(count(evs, "reload_start") == 0, "no reload begins")
+	var evs2 := press(s, c)
+	ok(count(evs2, "shot") == 0 and count(evs2, "dry") == 1, "a press gives the dry click and nothing else")
+	# with rounds spare, the empty reload starts by itself and is the long one
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	s2.mag = 1
+	ready(s2, c2)
+	press(s2, c2)
+	var evs3 := run(s2, c2, s2.T.cycle + 0.1)
+	ok(count(evs3, "reload_start") == 1 and count(evs3, "latch") == 0, "with rounds spare it reloads after the cycle, with no ready sound first")
+	near(s2.reload_len, s2.T.reload_empty, 0.001, "the reload from empty is the long one")
+	evs3 = run(s2, c2, s2.T.reload_empty)
+	ok(s2.mag == s2.T.mag_size and s2.reserve == s2.T.reserve - s2.T.mag_size and count(evs3, "latch") == 1, "it takes only what was missing, then sounds ready")
+
+
+# ---------------------------------------------------------------- the rest
+
+func _impact_table() -> void:
+	print("what a shot does")
+	var s := new_sim()
+	var c := Controls.new()
+	var car := robot(s, "carrier", Vector3(0.6, 0, -9.0))
+	ready(s, c)
+	for i in 3:
+		aim_at(s, car.core_point())
+		run(s, c, 1.3)
+		car.shield_open = 0.0
+		settle(s)
+		var evs := press(s, c)
+		var hit := find(evs, "robot_hit")
+		if i < 2:
+			ok(hit["outcome"] == "fracture" and car.shield and car.fractures == i + 1, "shield hit %d cracks it" % (i + 1))
+			ok(car.st == RobotSim.St.STAGGER, "  and staggers the carrier")
+		else:
+			ok(hit["outcome"] == "shield_break" and not car.shield, "the third breaks it")
+	ok(car.alive, "the carrier is still alive behind its broken shield")
+	c.reload = true
+	run(s, c, 3.0)
+	aim_at(s, car.core_point())
+	run(s, c, 0.2)
+	press(s, c)
+	ok(not car.alive, "and one shot to its core disables it")
+
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	var car2 := robot(s2, "carrier", Vector3(0.6, 0, -9.0))
+	ready(s2, c2)
+	aim_at(s2, car2.actuator_point() + Vector3(0, 0.06, 0))
+	run(s2, c2, 0.2)
+	ok(s2.lane_zone == "actuator", "the joint that holds the shield shows beside it (%s)" % s2.lane_zone)
+	var evs2 := press(s2, c2)
+	ok(find(evs2, "robot_hit")["outcome"] == "actuator" and not car2.shield and car2.alive, "a hit there drops the shield for good")
+	near(s2.T.shield_stagger, 1.1, 0.001, "the stagger is 1.1 s")
+	# a struck shield swings aside, and comes back
+	var s3 := new_sim()
+	var c3 := Controls.new()
+	var car3 := robot(s3, "carrier", Vector3(0.6, 0, -9.0))
+	car3.frozen = false
+	s3.pos = Vector3(0, 0, 30.0)       # out of its reach, so it only recovers
+	car3.take_shot("shield", car3.core_point(), Vector3(0, 0, -1))
+	run(s3, c3, s3.T.cycle)
+	ok(car3.shield_open > 0.9, "when the next round is ready the struck shield is still aside")
+	run(s3, c3, 0.5)
+	ok(car3.shield_open < 0.05 and car3.st != RobotSim.St.STAGGER, "an intact shield comes back")
+	# a scout's limb
+	var s4 := new_sim()
+	var c4 := Controls.new()
+	var sc := robot(s4, "scout", Vector3(0.6, 0, -9.0))
+	ready(s4, c4)
+	aim_at(s4, sc.to_world(Vector3(-0.44, 0.6, 0)))
+	run(s4, c4, 0.2)
+	press(s4, c4)
+	ok(sc.alive and not sc.has["leg_l"] and sc.crawling(), "a scout's leg: it is cut off and the scout crawls")
+	# scenery
+	var s5 := new_sim()
+	var c5 := Controls.new()
+	box(s5, 0.0, -10.0, 4.0, 0.5, 4.0)
+	ready(s5, c5)
+	var shot := find(press(s5, c5), "shot")
+	var con: Array = shot["contacts"]
+	ok(con.size() == 1 and con[0]["kind"] == "world", "aimed at a wall on purpose: the shot is allowed and stops there")
+	# open air
+	var s6 := new_sim()
+	var c6 := Controls.new()
+	ready(s6, c6)
+	s6.cam_pitch = 0.3
+	run(s6, c6, 0.2)
+	var shot6 := find(press(s6, c6), "shot")
+	var con6: Array = shot6["contacts"]
+	ok(con6.size() == 1 and con6[0]["kind"] == "world" and (shot6["to"] as Vector3).y > 4.0, "into the roof: it stops at the roof")
+
+
+func _sprint_and_inputs() -> void:
+	print("sprint, toggles and lost input")
+	var s := new_sim()
+	var c := Controls.new()
+	c.move = Vector2(0, 1)
+	c.sprint = true
+	run(s, c, 2.0)
+	ok(s.sprinting and s.vel.length() > s.T.walk_speed * 1.3, "a click of the stick sprints (%.2f m/s)" % s.vel.length())
+	c.trigger = 1.0
+	ok(count(run(s, c, 0.2), "shot") == 0, "the trigger does nothing in a sprint")
+	c.trigger = 0.0
 	c.aim = true
 	run(s, c, 0.3)
-	var y0 := s.turret_yaw
-	c.look = Vector2(1, 0)
+	ok(not s.sprinting and s.view == Sim.View.SHOULDER, "a fresh press of aim brakes the sprint and brings the cannon up")
+	c.sprint = true
+	run(s, c, 0.2)
+	ok(s.sprinting and s.view == Sim.View.FREE, "sprinting again lowers the cannon, though aim is still held")
+	c.move = Vector2.ZERO
+	run(s, c, 0.5)
+	ok(not s.sprinting and s.view == Sim.View.FREE, "stopping ends the sprint; the stale aim does not come back")
+	c.aim = false
 	run(s, c, 0.1)
-	c.look = Vector2.ZERO
-	s.cam_yaw = wrapf(y0 - 1.2, -PI, PI)
-	run(s, c, 0.25)
-	near(rad_to_deg(absf(wrapf(s.turret_yaw - y0, -PI, PI))), 140.0 * 0.25 + 9.0, 12.0, "the cannon swings at about 140 degrees a second")
-	ok(absf(wrapf(s.turret_yaw - s.cam_yaw, -PI, PI)) > 0.2, "so it trails the camera")
+	c.aim = true
+	run(s, c, 0.3)
+	ok(s.view == Sim.View.SHOULDER, "until aim is pressed afresh")
+	# a queued press is cleared by a sprint
+	press(s, c)
+	run(s, c, s.T.cycle - 0.05)
+	c.trigger = 1.0
+	c.move = Vector2(0, 1)
+	c.sprint = true
+	var evs := run(s, c, dt)
+	c.trigger = 0.0
+	evs.append_array(run(s, c, 0.5))
+	ok(count(evs, "shot") == 0, "a press waiting for the round is dropped when she sprints")
+	# precision
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	ready(s2, c2)
+	c2.precision = true
+	run(s2, c2, 0.4)
+	near(s2.cam_fov, s2.T.precision_fov, 0.01, "a tap of R1 while ready is the precision view")
+	c2.aim = false
+	run(s2, c2, 0.4)
+	c2.aim = true
+	run(s2, c2, 0.4)
+	ok(s2.view == Sim.View.SHOULDER, "letting aim go leaves precision")
+	# aim as a toggle
+	var s3 := new_sim()
+	var c3 := Controls.new()
+	s3.aim_toggle = true
+	c3.aim = true
+	run(s3, c3, 0.1)
+	c3.aim = false
+	run(s3, c3, 0.3)
+	ok(s3.view == Sim.View.SHOULDER, "with the toggle on, one press of aim keeps the cannon up")
+	c3.aim = true
+	run(s3, c3, 0.1)
+	ok(s3.view == Sim.View.FREE, "and the next lowers it")
+	# pause, lost pad: the press is forgotten and the trigger must be let go
+	var s4 := new_sim()
+	var c4 := Controls.new()
+	ready(s4, c4)
+	press(s4, c4)
+	run(s4, c4, s4.T.cycle - 0.05)
+	c4.trigger = 1.0
+	run(s4, c4, dt)
+	s4.clear_input()
+	var evs4 := run(s4, c4, 1.0)
+	ok(count(evs4, "shot") == 0, "after a pause a held trigger does not fire")
+	c4.trigger = 0.0
+	run(s4, c4, 0.1)
+	ok(count(press(s4, c4), "shot") == 1, "let go and pressed again, it does")
+	# reduced camera motion
+	var s5 := new_sim()
+	var c5 := Controls.new()
+	s5.still_camera = true
+	ready(s5, c5)
+	c5.trigger = 1.0
+	s5.step(dt, c5)
+	s5.step(dt, c5)
+	s5.step(dt, c5)
+	ok(s5.shots == 1 and s5.recoil_pitch == 0.0, "with reduced camera motion the view does not kick")
 
 
-func _limb_loss() -> void:
-	print("robot")
+func _strafe_and_twist() -> void:
+	print("movement with the cannon ready")
 	var s := new_sim()
-	var r := RobotSim.new(s, 1, 1, 0.0)
-	r.pos = Vector3(0, 0, 0)
-	r.yaw = 0.0
-	r.st = RobotSim.St.WALK
-	s.robots.append(r)
-	r.take_hit("arm_l", 1, r.pos, Vector3(0, 0, -1))
-	ok(r.has["arm_l"] and r.st == RobotSim.St.STAGGER, "a pulse staggers it and leaves the arm")
-	r.take_hit("arm_l", 2, r.pos, Vector3(0, 0, -1))
-	ok(not r.has["arm_l"] and r.alive, "a lance cuts the arm off")
-	ok(count(s.events, "limb") == 1, "and says so")
-	r.take_hit("leg_r", 2, r.pos, Vector3(0, 0, -1))
-	ok(r.crawling() and r._top_speed() == s.T.robot_crawl, "losing a leg makes it crawl at 0.7")
-	r.take_hit("head", 2, r.pos, Vector3(0, 0, -1))
-	ok(not r.alive and s.kills == 1, "a lance to the head destroys it")
-	r = RobotSim.new(s, 2, 1, 0.0)
-	r.st = RobotSim.St.WALK
-	s.robots.append(r)
-	r.take_hit("core", 1, r.pos, Vector3(0, 0, -1))
-	r.take_hit("core", 1, r.pos, Vector3(0, 0, -1))
-	ok(r.alive, "two pulses to the chest do not")
-	r.take_hit("core", 1, r.pos, Vector3(0, 0, -1))
-	ok(not r.alive, "a third does")
-	# the rail goes through two in a line
-	s = new_sim()
-	s.pos = Vector3(0, 0, 8)
-	s.hull_yaw = 0.0
-	s.turret_yaw = 0.0
-	s.cam_yaw = 0.0
-	s.cam_pitch = 0.0
-	s.cannon_pitch = 0.0
-	for i in 2:
-		var q := RobotSim.new(s, 10 + i, 1, 0.0)
-		q.pos = Vector3(0.4, 0, 0.0 - i * 4.0)
-		q.yaw = PI
-		q.st = RobotSim.St.RECOVER
-		q.st_t = -99.0
-		s.robots.append(q)
-	s.cam_pitch = 0.05
-	shoot(s, 3)
-	run(s, Controls.new(), 1.2)
-	ok(s.kills == 2 and s.best_multi == 2, "a rail through two robots destroys both (kills %d, best %d)" % [s.kills, s.best_multi])
-	# a slam hurts
-	s = new_sim()
-	s.pos = Vector3(0, 0, 0)
-	var a := RobotSim.new(s, 20, 1, 0.0)
-	a.pos = Vector3(0, 0, -1.9)
-	a.yaw = PI
-	a.st = RobotSim.St.WALK
-	s.robots.append(a)
-	var evs := run(s, Controls.new(), 1.6)
-	ok(count(evs, "windup") == 1 and count(evs, "slam") == 1, "in reach it winds up, then slams")
-	near(s.hp, 65.0, 0.01, "for 35 of her 100 health")
-	run(s, Controls.new(), 0.1)
-	a.alive = false
-	run(s, Controls.new(), 9.0)
-	ok(s.hp > 90.0, "her health comes back after 5 s without damage")
+	var c := Controls.new()
+	ready(s, c)
+	c.move = Vector2(1, 0)
+	run(s, c, 1.0)
+	near(s.vel.length(), s.T.walk_speed * s.T.ready_strafe, 0.02, "she strafes at 65% of a walk")
+	near(absf(wrapf(s.hull_yaw, -PI, PI)), 0.0, 0.01, "without turning her legs")
+	ok(s.vel.x > 1.0 and absf(s.vel.z) < 0.01, "straight to the camera's right")
+	c.move = Vector2.ZERO
+	run(s, c, s.T.aim_stop_time + dt)
+	ok(s.vel.length() < 0.01, "and stops within 110 ms")
+	c.precision = true
+	c.move = Vector2(1, 0)
+	run(s, c, 1.0)
+	near(s.vel.length(), s.T.walk_speed * s.T.precision_strafe, 0.02, "in precision, 45%")
+	# twist: the upper body leads, the legs follow past 40 degrees
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	ready(s2, c2)
+	s2.cam_yaw = deg_to_rad(30.0)
+	run(s2, c2, 0.5)
+	near(rad_to_deg(s2.twist()), 30.0, 3.5, "30 degrees round: her upper body turns, her legs stay")
+	s2.cam_yaw = deg_to_rad(120.0)
+	s2.step(dt, c2)
+	ok(not s2.aligned, "a sudden turn of the view: the cannon is not on the mark yet")
+	c2.trigger = 1.0
+	s2.step(dt, c2)
+	c2.trigger = 0.0
+	ok(s2.shots == 0, "so a press then does not fire")
+	run(s2, c2, 1.0)
+	ok(s2.aligned and absf(rad_to_deg(s2.twist())) <= s2.T.twist_limit + 0.5, "her legs come round and the cannon lines up (twist %.0f)" % rad_to_deg(s2.twist()))
+	# free: the tank walk
+	var s3 := new_sim()
+	var c3 := Controls.new()
+	c3.move = Vector2(1, 0)
+	run(s3, c3, 0.2)
+	ok(s3.vel.length() < 0.6, "walking free, she turns her legs before she moves off")
+	run(s3, c3, 2.0)
+	near(s3.vel.length(), s3.T.walk_speed, 0.02, "then walks at full speed")
+	near(rad_to_deg(s3.hull_yaw), -90.0, 1.0, "facing the way she was sent")
+
+
+func _carrier_bolt() -> void:
+	print("the carrier's shot")
+	var s := new_sim()
+	var c := Controls.new()
+	var car := robot(s, "carrier", Vector3(0, 0, -12.0))
+	car.frozen = false
+	var evs := run(s, c, 0.9)
+	var wind := find(evs, "windup")
+	ok(not wind.is_empty() and wind["ranged"], "in range and facing her, it winds up a shot")
+	var yaw0 := car.yaw
+	c.move = Vector2(1, 0)
+	evs = run(s, c, s.T.carrier_windup + 0.1)
+	ok(count(evs, "bolt") == 1, "and fires after 1.4 s")
+	ok(is_equal_approx(car.yaw, yaw0), "it did not turn while it wound up")
+	evs = run(s, c, 1.2)
+	ok(count(evs, "hurt") == 0, "walking sideways, she is clear of the bolt")
+	near(s.hp, s.T.health, 0.01, "and unhurt")
+	# standing still, it lands
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	var car2 := robot(s2, "carrier", Vector3(0, 0, -12.0))
+	car2.frozen = false
+	var evs2 := run(s2, c2, 3.4)
+	ok(count(evs2, "hurt") == 1, "standing still, it hits her")
+	near(s2.hp, s2.T.health - s2.T.carrier_bolt, 0.01, "for 25")
+	# a shield hit during the wind-up breaks it off
+	var s3 := new_sim()
+	var c3 := Controls.new()
+	var car3 := robot(s3, "carrier", Vector3(0.5, 0, -12.0))
+	car3.frozen = false
+	ready(s3, c3)
+	run(s3, c3, 0.6)
+	ok(car3.st == RobotSim.St.AIM, "a carrier is winding up")
+	aim_at(s3, car3.core_point())
+	run(s3, c3, 0.1)
+	var evs3 := press(s3, c3)
+	evs3.append_array(run(s3, c3, 1.0))
+	ok(count(evs3, "bolt") == 0 and car3.alive, "a hit on its shield cancels the shot; it survives")
 
 
 func _wave_order() -> void:
@@ -380,92 +810,89 @@ func _wave_order() -> void:
 	var s := Sim.new(Tuning.new(), 3)
 	var c := Controls.new()
 	var evs := run(s, c, 2.5)
-	ok(s.phase == Sim.Phase.FIGHT and s.wave == 0 and s.live_robots() == 1, "wave 1 is one robot")
-	var sizes: Array[int] = []
-	var pipes_ok := true
-	for w in 3:
-		ok(s.wave == w, "wave %d is live" % (w + 1))
-		sizes.append(s.live_robots())
-		var used := {}
-		for r in s.robots:
-			if r.alive:
-				if used.has(r.pipe):
-					pipes_ok = false
-				used[r.pipe] = true
-				r._die("lance")
-		evs = run(s, c, 3.0)
-	ok(sizes == [1, 2, 3], "waves are 1, 2, then 3 robots")
-	ok(pipes_ok, "each robot of a wave comes from a different pipe")
-	ok(s.phase == Sim.Phase.CLEAR, "then the room is clear")
-
-
-func _restart() -> void:
-	print("restart")
-	var s := Sim.new(Tuning.new(), 3)
-	var c := Controls.new()
-	run(s, c, 2.5)
-	s.hp = 10.0
-	s.hurt(35.0, Vector3(1, 0, 0), 1)
-	ok(s.phase == Sim.Phase.DEAD, "she can fall")
-	ok(s.T.restart_delay <= 2.0, "the restart comes inside 2 s")
-	s.reset()
-	ok(s.phase == Sim.Phase.INTRO and s.hp == 100.0 and s.heat == 0.0 and s.robots.is_empty() and s.wave == -1,
-		"a restart puts everything back")
+	ok(s.phase == Sim.Phase.FIGHT and count(evs, "spawn") == 2, "wave 1 is two scouts")
+	for r in s.robots:
+		r._die("rail")
+	evs = run(s, c, 3.2)
+	ok(s.wave == 1 and count(evs, "spawn") == 3, "wave 2 is three")
+	var carriers := 0
+	for r in s.robots:
+		if r.kind == "carrier":
+			carriers += 1
+	ok(carriers == 1, "one of them a shield carrier")
+	s.reserve = 3
+	for r in s.robots:
+		r._die("rail")
+	evs = run(s, c, 3.2)
+	ok(s.wave == 2 and count(evs, "spawn") == 4, "wave 3 is four")
+	ok(s.reserve == s.T.reserve, "each wave starts with the spare rounds topped up")
+	for r in s.robots:
+		r._die("rail")
+	evs = run(s, c, 2.5)
+	ok(s.phase == Sim.Phase.CLEAR and count(evs, "clear") == 1, "then the room is clear")
+	# nothing left at all: the suit makes a few rounds
+	var s2 := Sim.new(Tuning.new(), 3)
+	var c2 := Controls.new()
+	run(s2, c2, 2.5)
+	for r in s2.robots:
+		r.frozen = true
+	s2.mag = 0
+	s2.reserve = 0
+	s2.wstate = Sim.Weapon.EMPTY
+	var evs2 := run(s2, c2, s2.T.dry_resupply + 3.0)
+	ok(count(evs2, "resupply") == 1 and s2.mag == s2.T.dry_rounds, "dry with robots still about: a few rounds arrive after %d s" % int(s2.T.dry_resupply))
+	s2.reset()
+	ok(s2.mag == s2.T.mag_size and s2.reserve == s2.T.reserve and s2.robots.is_empty() and s2.phase == Sim.Phase.INTRO, "a restart puts everything back")
 
 
 func _room_and_camera() -> void:
-	print("room and camera")
-	var s := new_sim()
-	var w := s.world
-	# the rib on the west wall at z = 0 stands 1.05 m out of it
-	var hit := w.ray(Vector3(-15.0, 1.5, 0.0), Vector3(-1, 0, 0), 20.0)
-	near(hit["dist"], 5.0 - World.RIB_FOOT, 0.001, "a beam stops at the foot of a rib")
-	ok(hit["kind"] == "wall", "and scars it as it would a wall")
-	var beside := w.ray(Vector3(-15.0, 1.5, 3.0), Vector3(-1, 0, 0), 20.0)
-	near(beside["dist"], 5.0, 0.001, "between two ribs it reaches the wall")
-	var p := w.resolve(Vector3(-19.4, 0, 0.1), s.T.player_radius, false)
-	ok(p.x >= -World.HALF_X + World.RIB_FOOT + s.T.player_radius - 0.001 or absf(p.z) >= 0.75 + s.T.player_radius - 0.001,
-		"she cannot stand inside a rib")
-	# out in the open the camera hangs back at its full length and level with her shoulder
-	s.pos = Vector3(0, 0, 4.0)
-	s.hull_yaw = 0.0
-	s.turret_yaw = 0.0
-	s.cam_yaw = 0.0
-	s.cam_pitch = 0.0
+	print("the room and the camera")
+	var s := Sim.new(Tuning.new(), 1)
+	s.phase = Sim.Phase.FIGHT
+	s.waves_on = false
 	var c := Controls.new()
+	near(s.cam_fov, 60.0, 0.01, "walking free: 60 degrees")
+	near((s.cam_pos - s._cam_pivot()).length(), sqrt(3.0 * 3.0 + 0.35 * 0.35), 0.05, "3 m behind her")
+	c.aim = true
+	run(s, c, 0.5)
+	near(s.cam_fov, 48.0, 0.01, "ready: 48 degrees")
+	near(s.cam_arm, 1.85, 0.01, "1.85 m behind")
+	c.precision = true
+	run(s, c, 0.5)
+	near(s.cam_fov, 32.0, 0.01, "precision: 32 degrees")
+	near(s.cam_arm, 1.55, 0.01, "1.55 m behind")
+	# backed into a corner, the camera stays inside the room and off her helmet
+	c.precision = false
+	c.aim = false
+	place(s, Vector3(-18.9, 0, 13.9), -0.75)
 	run(s, c, 1.0)
-	near(s.cam_arm, s.T.cam_dist, 0.01, "in the open the camera hangs back 3.6 m")
-	near(s.cam_lift, 0.0, 0.001, "and does not climb")
-	# with her back against the south wall there is no room behind her
-	s.pos = Vector3(4.0, 0, World.HALF_Z - s.T.player_radius)
-	run(s, c, 1.0)
-	ok(s.cam_arm < 0.5, "with her back to a wall the camera closes in (%.2f m)" % s.cam_arm)
-	near(s.cam_lift, s.T.cam_lift, 0.001, "and climbs to look over her helmet")
-	ok(absf(s.cam_pos.x) < World.HALF_X - 0.13 and absf(s.cam_pos.z) < World.HALF_Z - 0.13, "without leaving the room")
-	# the same against a rib and against a wreck
-	s.pos = Vector3(-World.HALF_X + World.RIB_FOOT + s.T.player_radius, 0, 0.0)
-	s.cam_yaw = -PI * 0.5
-	s.hull_yaw = -PI * 0.5
-	s.turret_yaw = -PI * 0.5
-	run(s, c, 1.0)
-	ok(Sim.dir_of(s.cam_yaw).x > 0.99, "(facing east, away from the west wall)")
-	ok(s.cam_pos.x > -World.HALF_X + World.RIB_FOOT + 0.13, "against a rib the camera stays in front of it")
+	var inside := absf(s.cam_pos.x) < World.HALF_X - 0.1 and absf(s.cam_pos.z) < World.HALF_Z - 0.1
+	ok(inside, "in a corner the camera stays inside the room")
+	ok(s.cam_lift > 0.3, "and climbs to look over her helmet")
+	# a wall beside her: the shoulder pulls in at once and eases back out
+	var s2 := new_sim()
+	var c2 := Controls.new()
+	ready(s2, c2)
+	box(s2, 2.5, 0.0, 2.0, 6.0, 5.0)
+	s2.step(dt, c2)
+	var off := (s2.cam_pos - s2._cam_pivot()).dot(Sim.right_of(s2.cam_yaw))
+	ok(off <= 0.5 - s2.T.probe_radius - s2.T.probe_margin + 0.001, "a wall 0.5 m to her right: the shoulder pulls in at once (%.2f m)" % off)
+	s2.world.solids.clear()
+	s2.step(dt, c2)
+	var off2 := (s2.cam_pos - s2._cam_pivot()).dot(Sim.right_of(s2.cam_yaw))
+	ok(off2 < s2.T.ready_side - 0.1, "the wall gone: it does not jump back")
+	run(s2, c2, s2.T.probe_extend + 0.05)
+	near((s2.cam_pos - s2._cam_pivot()).dot(Sim.right_of(s2.cam_yaw)), s2.T.ready_side, 0.005, "it is back out within 120 ms")
 
 
 func _bot_clears_room() -> void:
-	print("bot")
-	var wins := 0
-	for seed_value in [1, 2, 3]:
+	print("the bot plays the room")
+	for seed_value: int in [1, 2, 3]:
 		var s := Sim.new(Tuning.new(), seed_value)
-		var bot := Bot.new(s)
+		var b := Bot.new(s)
 		var t := 0.0
-		while s.phase != Sim.Phase.CLEAR and s.phase != Sim.Phase.DEAD and t < 300.0:
-			s.advance(DT, bot.think(DT))
+		while t < 400.0 and s.phase != Sim.Phase.CLEAR and s.phase != Sim.Phase.DEAD:
+			s.step(dt, b.think(dt))
 			s.events.clear()
-			t += DT
-		print("    seed %d: %s in %.0f s, %d shots, hp %.0f, best multi %d, perfect vents %d" % [seed_value,
-			"clear" if s.phase == Sim.Phase.CLEAR else ("dead" if s.phase == Sim.Phase.DEAD else "timeout"),
-			s.fight_time, s.shots, s.hp, s.best_multi, s.perfect_vents])
-		if s.phase == Sim.Phase.CLEAR:
-			wins += 1
-	ok(wins == 3, "the bot clears all three waves on three seeds (%d of 3)" % wins)
+			t += dt
+		ok(s.phase == Sim.Phase.CLEAR, "seed %d: cleared in %.0f s with %d shots, %d shields broken, hp %.0f" % [seed_value, s.fight_time, s.shots, s.shields_broken, s.hp])

@@ -9,12 +9,16 @@ var move := Vector2.ZERO
 var look := Vector2.ZERO
 ## Mouse movement this frame, already in radians (x right, y down).
 var look_delta := Vector2.ZERO
+## The view is being turned with a mouse: aim assistance never touches it.
+var mouse := false
+## L2 held: the cannon is ready.
 var aim := false
-## R2 travel, 0 to 1.
+## R2 travel, 0 to 1. A shot needs a fresh press.
 var trigger := 0.0
-var vent := false
-var zoom := false
-## These three are true only on the frame the button goes down.
-var dash := false
-var cancel := false
+## Shift held, for a keyboard: sprint for as long as it is down.
+var sprint_hold := false
+## These are true only on the frame the button goes down.
 var swap := false
+var precision := false
+var reload := false
+var sprint := false

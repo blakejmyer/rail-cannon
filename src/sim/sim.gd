@@ -1,15 +1,33 @@
 class_name Sim
 extends RefCounted
-## The rules of RailCannon, with no scenery: the astronaut, her cannon and its
-## heat, the camera, the robots and the three waves. The game view draws from
-## these fields and plays the events; the headless tests and the test bot
-## drive it directly.
+## The rules of RailCannon, with no scenery: the Tanker, her rail cannon, the
+## camera, the robots and the three waves. The game view draws from these
+## fields and plays the events; the headless tests and the test bot drive it
+## directly.
+##
+## The cannon follows the Heavy Rail gunplay brief. It is always charged: hold
+## aim to bring it ready, and each fresh press of the trigger fires the one
+## round that is ready. The next takes T.cycle seconds to seat. A shot goes
+## from the muzzle to the point under the centre of the screen, and is refused
+## if the barrel is in scenery or scenery stands in that lane.
+##
+## Each step runs in the brief's order: input edges and forced cancels, weapon
+## timers, sprint / aim / shoulder / precision, look and movement, camera,
+## weapon pose and firing lane, then the trigger.
 ##
 ## Angles are radians. Yaw 0 faces north (-Z) and grows turning left. The
 ## water surface is y = 0.
 
 enum Phase { INTRO, FIGHT, CLEAR, DEAD }
-enum Cannon { IDLE, CHARGING, PREFIRE, BEAM, VENTING, OVERHEAT }
+enum View { FREE, SHOULDER, PRECISION }
+enum Weapon { IDLE, CYCLING, RELOADING, EMPTY }
+enum Assist { MANUAL, ASSISTED, LOCK }
+
+## From the hand on the grip up to the bore, and along it to the muzzle.
+const BORE_UP := 0.157
+const BORE_LENGTH := 1.035
+## How steeply the cannon hangs when it is not ready.
+const CARRY_PITCH := -0.42
 
 var T: Tuning
 var world := World.new()
@@ -22,82 +40,123 @@ var phase := Phase.INTRO
 var time := 0.0
 var phase_t := 0.0
 
-# ------------------------------------------------------------ the astronaut
+# ---------------------------------------------------------------- the Tanker
 var pos := Vector3.ZERO
-## Signed speed along the way her legs face.
+var vel := Vector3.ZERO
+## Her speed along the way her legs face, and to their right.
 var speed := 0.0
+var strafe := 0.0
 var hull_yaw := 0.0
+## Where her upper body points the cannon.
 var turret_yaw := 0.0
 var cannon_pitch := 0.0
-var reversing := false
+var sprinting := false
 var hp := 100.0
 var since_hurt := 99.0
-## Recoil and knock-back: a velocity that dies away.
+var stun_t := 0.0
+## Knock-back: a velocity that dies away.
 var slide := Vector3.ZERO
-var slide_tau := 0.2
-var dash_t := 0.0
-var dash_dir := Vector3.ZERO
-var dash_cd := 0.0
 var step_dist := 0.0
 var step_foot := 0
 ## Metres per second she is really covering, for the walk cycle.
 var ground_speed := 0.0
 var turning := 0.0
 
-# ------------------------------------------------------------------ camera
+# -------------------------------------------------------------------- view
+var view := View.FREE
 var cam_yaw := 0.0
 var cam_pitch := 0.0
-## +1 looks over her right shoulder, -1 her left.
-var cam_side := 1.0
-var cam_side_k := 1.0
+## +1 looks over her right shoulder, -1 her left. Kept between raises.
+var shoulder := 1.0
+## The blends behind the framing, each eased when it is used: cannon ready,
+## precision, and which shoulder (-1 to 1).
 var aim_k := 0.0
-var zoom_k := 0.0
-var cam_arm := 3.6
+var prec_k := 0.0
+var side_k := 1.0
+var cam_arm := 3.0
+var cam_side_room := 1.0
+var cam_arm_room := 9.0
 var cam_lift := 0.0
 var cam_pos := Vector3.ZERO
 var cam_fov := 60.0
 var cam_aspect := 2.1
-var aim_assist_on := true
+## The temporary kick from a shot, radians. It is added to the view and never
+## to cam_pitch, so nothing the player did with the stick is lost.
+var recoil_pitch := 0.0
+## While the framing blends, this point stays where it was on the screen.
+var anchor_on := false
+var anchor_point := Vector3.ZERO
+var anchor_blocked := false
+
+# ------------------------------------------------------------------ options
+var assist_profile := Assist.ASSISTED
 var invert_y := false
-var assist_slow := 0.0
+var aim_toggle := false
+var auto_reload := true
+## Reduced camera motion: the view does not kick; the cannon still does.
+var still_camera := false
+
+# -------------------------------------------------------------- assistance
+## The one correction a fresh raise may make.
+var assist_id := -1
+var assist_point := Vector3.ZERO
+var assist_left := 0.0
+var assist_budget := 0.0
+## Degrees it has turned the view since the cannon came up.
+var assist_turned := 0.0
+var assist_slow_k := 0.0
+var lock_id := -1
+var corrections := 0
 
 # ------------------------------------------------------------------ cannon
-var cstate := Cannon.IDLE
-var heat := 0.0
-var charge_t := 0.0
-var stage := 0
-var over_t := 0.0
-var over_warned := false
-var since_shot := 99.0
-var prefire_t := 0.0
-var fire_stage := 0
-var beam_t := 0.0
-var beam_stage := 0
-var beam_from := Vector3.ZERO
-var beam_to := Vector3.ZERO
-var beam_dir := Vector3.FORWARD
-var beam_len := 0.0
-## A perfect vent is waiting to speed up the next charge, or doing so now.
-var bonus_ready := false
-var bonus_on := false
-var vent_t := 0.0
-var vent_band := false
-var vent_slow := false
-var vent_in_band := false
+var wstate := Weapon.IDLE
+var mag := 4
+var reserve := 12
+var shot_id := 0
+var last_shot_t := -99.0
+## The earliest moment the next shot may leave.
+var next_shot_t := 0.0
+## When the cannon came up, and the earliest a shot may follow that.
+var raise_t := 0.0
+var ready_t := 0.0
+var lowered_t := -99.0
+## The cannon points within T.align degrees of the mark.
+var aligned := false
+## A press waiting for the cannon to be ready: when it was made, or -1.
+var pending_t := -1.0
+var reload_id := 0
+var reload_t := 0.0
+var reload_len := 0.0
+var reload_from_empty := false
+var reload_moved := false
+var reload_wanted := false
+var dry_t := 0.0
+## Why the last press did not fire, for the readout.
+var reject := ""
 var trig_down := false
 var trig_pressed := false
-var trig_released := false
-## The trigger has been let go since it last started a charge or tapped a vent,
-## so holding it will start the next charge as soon as the cannon is free.
-var trig_armed := true
-## Where the cannon is pointing right now: the bracket on the HUD.
-var aim_point := Vector3.ZERO
-var aim_robot := -1
-var aim_part := ""
-var aim_dist := 0.0
+## After a pause, a lost pad or a death the trigger must be let go before it counts.
+var need_release := false
+
+# ------------------------------------------------------ what she is aiming at
+## The point under the centre of the screen.
+var reticle_point := Vector3.ZERO
+var reticle_dist := 0.0
+## "none" (open air), "world", or the robot zone there.
+var reticle_zone := "none"
+var reticle_robot := -1
+## The lane from the muzzle to that point: "clear", "mount" (the barrel is in
+## scenery), "behind" (the point is nearer than the muzzle) or "scenery"
+## (something stands in the way). lane_point is where it stops.
+var lane := "clear"
+var lane_point := Vector3.ZERO
+## What a shot fired now would touch first: "none", "world" or a robot zone.
+var lane_zone := "none"
+var lane_robot := -1
 
 # ------------------------------------------------------------ robots, waves
 var robots: Array[RobotSim] = []
+var bolts: Array[Dictionary] = []
 var wave := -1
 var wave_t := 0.0
 var wave_live := false
@@ -105,22 +164,20 @@ var next_id := 1
 ## The tests switch the waves off to try one rule at a time.
 var waves_on := true
 
-# ----------------------------------------------------------------- pacing
-var freeze_t := 0.0
-var reflex_t := 0.0
-var reflex_cd := 0.0
-var time_scale := 1.0
-
 # ------------------------------------------------------------------ stats
 var fight_time := 0.0
 var shots := 0
 var kills := 0
 var best_multi := 0
 var limbs_cut := 0
-var perfect_vents := 0
+var shields_broken := 0
 var _shot_kills := 0
-var _beam_done := {}
-var _pending := Controls.new()
+var _aim_was := false
+var _aim_on := false
+## Aim was held when a sprint began: it must be pressed afresh.
+var _aim_stale := false
+## The sprint is being held on a key, not clicked on.
+var _sprint_held := false
 
 
 func _init(tuning: Tuning, seed_value: int = 1) -> void:
@@ -135,50 +192,70 @@ func reset() -> void:
 	time = 0.0
 	phase_t = 0.0
 	pos = world.player_start
+	vel = Vector3.ZERO
 	speed = 0.0
+	strafe = 0.0
 	hull_yaw = world.player_start_yaw
 	turret_yaw = hull_yaw
 	cam_yaw = hull_yaw
 	cam_pitch = deg_to_rad(-4.0)
-	cannon_pitch = cam_pitch
-	reversing = false
+	cannon_pitch = CARRY_PITCH
+	sprinting = false
 	hp = T.health
 	since_hurt = 99.0
+	stun_t = 0.0
 	slide = Vector3.ZERO
-	dash_t = 0.0
-	dash_cd = 0.0
 	step_dist = 0.0
 	ground_speed = 0.0
-	cam_side_k = cam_side
+	view = View.FREE
 	aim_k = 0.0
-	zoom_k = 0.0
+	prec_k = 0.0
+	side_k = shoulder
 	cam_arm = T.cam_dist
+	cam_side_room = 1.0
+	cam_arm_room = 9.0
 	cam_lift = 0.0
-	cstate = Cannon.IDLE
-	heat = 0.0
-	charge_t = 0.0
-	stage = 0
-	since_shot = 99.0
-	bonus_ready = false
-	bonus_on = false
+	recoil_pitch = 0.0
+	anchor_on = false
+	assist_id = -1
+	assist_left = 0.0
+	assist_turned = 0.0
+	assist_slow_k = 0.0
+	lock_id = -1
+	corrections = 0
+	wstate = Weapon.IDLE
+	mag = T.mag_size
+	reserve = T.reserve
+	shot_id = 0
+	last_shot_t = -99.0
+	next_shot_t = 0.0
+	lowered_t = -99.0
+	aligned = false
+	pending_t = -1.0
+	reload_t = 0.0
+	reload_wanted = false
+	dry_t = 0.0
+	reject = ""
 	trig_down = false
-	trig_armed = true
+	need_release = true
+	_aim_was = false
+	_aim_on = false
+	_aim_stale = false
+	_sprint_held = false
 	robots.clear()
+	bolts.clear()
 	wave = -1
 	wave_t = 0.0
 	wave_live = false
-	freeze_t = 0.0
-	reflex_t = 0.0
-	reflex_cd = 0.0
-	time_scale = 1.0
 	fight_time = 0.0
 	shots = 0
 	kills = 0
 	best_multi = 0
 	limbs_cut = 0
-	perfect_vents = 0
+	shields_broken = 0
 	_update_camera(0.0)
-	_update_aim()
+	_find_reticle()
+	_find_lane()
 
 
 func emit(e: Dictionary) -> void:
@@ -200,8 +277,17 @@ static func yaw_of(dir: Vector3) -> float:
 	return atan2(-dir.x, -dir.z)
 
 
-func cam_dir() -> Vector3:
-	return dir_of(cam_yaw, cam_pitch)
+static func pitch_of(dir: Vector3) -> float:
+	return asin(clampf(dir.normalized().y, -1.0, 1.0))
+
+
+static func smooth(k: float) -> float:
+	return k * k * (3.0 - 2.0 * k)
+
+
+## Where the camera looks, recoil included: the reticle is the centre of this.
+func view_dir() -> Vector3:
+	return dir_of(cam_yaw, cam_pitch + recoil_pitch)
 
 
 func cannon_dir() -> Vector3:
@@ -213,44 +299,52 @@ func twist() -> float:
 	return wrapf(turret_yaw - hull_yaw, -PI, PI)
 
 
-## The harness point the cannon hangs from, low at her right hip. She hoists
-## it to her waist to aim, which also brings it into the over-shoulder view.
+func aiming() -> bool:
+	return view != View.FREE
+
+
+## Where her hand holds the cannon, at her right hip. She lifts it to aim.
 func cannon_pivot() -> Vector3:
-	return pos + Vector3(0, 0.78 + 0.24 * aim_k, 0) + right_of(turret_yaw) * 0.36 + dir_of(turret_yaw) * 0.12
+	var k := smooth(aim_k)
+	return pos + Vector3(0, lerpf(T.carry_height, T.ready_height, k), 0) \
+		+ right_of(turret_yaw) * T.cannon_side + dir_of(turret_yaw) * lerpf(0.04, 0.14, k)
+
+
+## The back of the bore, above the hand: where the cannon is carried from.
+func mount() -> Vector3:
+	return cannon_pivot() + Vector3(0, BORE_UP, 0)
 
 
 func muzzle() -> Vector3:
-	return cannon_pivot() + cannon_dir() * 1.32
+	return mount() + cannon_dir() * BORE_LENGTH
 
 
-func aiming() -> bool:
-	return aim_k > 0.5
+## Seconds since the last shot, as a share of the cycle: 0 just fired, 1 ready.
+func cycle_k() -> float:
+	return clampf((time - last_shot_t) / maxf(T.cycle, 0.001), 0.0, 1.0)
 
 
-## True while the torso and cannon should follow the camera exactly.
-func aim_mode(c: Controls) -> bool:
-	return c.aim or cstate == Cannon.CHARGING or cstate == Cannon.PREFIRE or cstate == Cannon.BEAM or since_shot < 0.7
-
-
-func overheated() -> bool:
-	return cstate == Cannon.OVERHEAT
-
-
-func heat_frac() -> float:
-	return clampf(heat / T.heat_max, 0.0, 1.0)
-
-
-## 0 to 1 through the whole charge, for lights and sound.
-func charge_frac() -> float:
-	if cstate != Cannon.CHARGING:
+func reload_k() -> float:
+	if wstate != Weapon.RELOADING:
 		return 0.0
-	return clampf(charge_t / T.time_to_stage(3, bonus_on), 0.0, 1.0)
+	return clampf(reload_t / maxf(reload_len, 0.001), 0.0, 1.0)
+
+
+## Everything but the trigger says a shot may leave now.
+func can_fire() -> bool:
+	return view != View.FREE and wstate == Weapon.IDLE and mag > 0 and stun_t <= 0.0 \
+		and time >= ready_t - 0.00001 and time >= next_shot_t - 0.00001 and aligned
+
+
+## The aim assistance in force: a mouse is always manual.
+func profile(c: Controls) -> Assist:
+	return Assist.MANUAL if c.mouse else assist_profile
 
 
 ## Whether a point is inside the camera's view.
 func on_screen(p: Vector3) -> bool:
 	var to := p - cam_pos
-	var f := cam_dir()
+	var f := view_dir()
 	var depth := to.dot(f)
 	if depth < 0.3:
 		return false
@@ -277,442 +371,391 @@ func robot_by_id(id: int) -> RobotSim:
 
 # ---------------------------------------------------------------- stepping
 
-## One frame of real time. Handles the hit freeze and the slow motion, then
-## runs the rules.
+## One frame of real time.
 func advance(real_dt: float, c: Controls) -> void:
-	real_dt = minf(real_dt, 0.05)
-	# presses must survive a frozen frame
-	_pending.dash = _pending.dash or c.dash
-	_pending.cancel = _pending.cancel or c.cancel
-	_pending.swap = _pending.swap or c.swap
-	reflex_cd = maxf(reflex_cd - real_dt, 0.0)
-	if freeze_t > 0.0:
-		freeze_t -= real_dt
-		return
-	var want_scale := 1.0
-	if reflex_t > 0.0:
-		reflex_t -= real_dt
-		want_scale = T.reflex_scale
-	time_scale = move_toward(time_scale, want_scale, real_dt * (8.0 if want_scale < time_scale else 2.5))
-	c.dash = _pending.dash
-	c.cancel = _pending.cancel
-	c.swap = _pending.swap
-	_pending.dash = false
-	_pending.cancel = false
-	_pending.swap = false
-	step(real_dt * time_scale, c, real_dt)
+	step(minf(real_dt, 0.05), c)
 
 
-## The rules for dt seconds of game time. look_dt is the real time the camera
-## and the cannon's swing use, so aiming stays quick during slow motion.
-func step(dt: float, c: Controls, look_dt: float = -1.0) -> void:
-	if look_dt < 0.0:
-		look_dt = dt
+## Forgets any press that is waiting and makes the trigger need letting go:
+## for a pause, a lost pad or the window losing focus.
+func clear_input() -> void:
+	pending_t = -1.0
+	need_release = true
+
+
+func step(dt: float, c: Controls) -> void:
 	time += dt
 	phase_t += dt
-	since_shot += dt
 	since_hurt += dt
-	dash_cd = maxf(dash_cd - dt, 0.0)
-	var was_down := trig_down
-	if trig_down:
-		trig_down = c.trigger > T.trigger_release
-	else:
-		trig_down = c.trigger >= T.trigger_press
-	trig_pressed = trig_down and not was_down
-	trig_released = was_down and not trig_down
-	if not trig_down:
-		trig_armed = true
 	var alive := phase != Phase.DEAD
-
+	_edges(c, dt)
+	_weapon_timers(dt)
 	if alive:
-		_look(c, look_dt)
-		_swing(c, look_dt)
-		_cannon(c, dt)
+		_requests(c)
+		_look(c, dt)
 		_move(c, dt)
-		_cool(dt)
 		if hp < T.health and since_hurt > T.regen_delay:
 			hp = minf(hp + T.regen_rate * dt, T.health)
 	else:
 		_coast(dt)
 	for r in robots:
 		r.step(dt)
-	_update_camera(look_dt)
-	_update_aim()
-	if cstate == Cannon.BEAM:
-		_beam(dt)
+	_bolts(dt)
+	_recoil()
+	_update_camera(dt)
+	_find_reticle()
+	_swing(dt)
+	_find_lane()
+	if alive:
+		_trigger()
 	_waves(dt)
 
 
-func _look(c: Controls, dt: float) -> void:
+func _edges(c: Controls, dt: float) -> void:
+	stun_t = maxf(stun_t - dt, 0.0)
+	var was := trig_down
+	if trig_down:
+		trig_down = c.trigger > T.trigger_release
+	else:
+		trig_down = c.trigger >= T.trigger_press
+	trig_pressed = trig_down and not was
+	if need_release:
+		trig_pressed = false
+		if not trig_down:
+			need_release = false
+
+
+# ------------------------------------------------------------ weapon timers
+
+func _weapon_timers(dt: float) -> void:
+	match wstate:
+		Weapon.CYCLING:
+			if time >= next_shot_t - 0.00001:
+				var over := time - next_shot_t
+				if mag > 0:
+					wstate = Weapon.IDLE
+					emit({"t": "latch"})
+				else:
+					wstate = Weapon.EMPTY
+					dry_t = 0.0
+					emit({"t": "empty"})
+				if reload_wanted or (mag == 0 and auto_reload):
+					_begin_reload(over)
+		Weapon.RELOADING:
+			# a hit or a sprint holds a reload where it is
+			if stun_t <= 0.0 and not sprinting:
+				reload_t += dt
+			if not reload_moved and reload_t >= reload_len * T.reload_transfer:
+				reload_moved = true
+				var moved := mini(T.mag_size - mag, reserve)
+				mag += moved
+				reserve -= moved
+				emit({"t": "reload_transfer", "id": reload_id, "moved": moved})
+			if reload_t >= reload_len:
+				wstate = Weapon.IDLE if mag > 0 else Weapon.EMPTY
+				next_shot_t = minf(next_shot_t, time)
+				emit({"t": "reload_done", "id": reload_id})
+				if wstate == Weapon.IDLE:
+					emit({"t": "latch"})
+		Weapon.EMPTY:
+			dry_t += dt
+			if auto_reload and reserve > 0 and stun_t <= 0.0 and not sprinting and dry_t >= 0.25:
+				_begin_reload(0.0)
+			elif reserve <= 0 and waves_on and phase == Phase.FIGHT and dry_t >= T.dry_resupply:
+				# nothing left at all: the suit makes a few rounds so the room can be finished
+				reserve += T.dry_rounds
+				dry_t = 0.0
+				emit({"t": "resupply", "rounds": T.dry_rounds})
+		Weapon.IDLE:
+			if reload_wanted:
+				_begin_reload(0.0)
+
+
+func _request_reload() -> void:
+	if mag >= T.mag_size or reserve <= 0 or wstate == Weapon.RELOADING:
+		return
+	if wstate == Weapon.CYCLING:
+		# wait for the round that is seating
+		reload_wanted = true
+		return
+	_begin_reload(0.0)
+
+
+## Starts a reload that is already `over` seconds old.
+func _begin_reload(over: float) -> void:
+	reload_wanted = false
+	if mag >= T.mag_size or reserve <= 0 or stun_t > 0.0 or sprinting:
+		return
+	reload_id += 1
+	reload_from_empty = mag == 0
+	reload_len = T.reload_empty if reload_from_empty else T.reload_partial
+	reload_t = maxf(over, 0.0)
+	reload_moved = false
+	wstate = Weapon.RELOADING
+	pending_t = -1.0
+	emit({"t": "reload_start", "id": reload_id, "empty": reload_from_empty, "len": reload_len})
+
+
+## A hit or a sprint breaks into a reload. Before the rounds have changed
+## hands it is as if it never began; after, only the seating is left to do.
+func _break_reload() -> void:
+	reload_wanted = false
+	if wstate != Weapon.RELOADING or reload_moved:
+		return
+	wstate = Weapon.IDLE if mag > 0 else Weapon.EMPTY
+	dry_t = 0.0
+	emit({"t": "reload_cancel", "id": reload_id})
+
+
+# ------------------------------------------------- sprint, aim, shoulder, zoom
+
+func _requests(c: Controls) -> void:
+	var moving := c.move.length() > 0.4
+	var aim_pressed := c.aim and not _aim_was
+	_aim_was = c.aim
+	if not c.aim:
+		_aim_stale = false
+
+	# sprint: a click starts it and it lasts while she keeps moving; on a
+	# keyboard it lasts while the key is down
+	var want_sprint := sprinting
+	if c.sprint and moving and stun_t <= 0.0:
+		want_sprint = true
+	if c.sprint_hold and moving and stun_t <= 0.0 and not _aim_on:
+		want_sprint = true
+		_sprint_held = true
+	elif _sprint_held and not c.sprint_hold:
+		want_sprint = false
+	if sprinting and not moving:
+		want_sprint = false
+	if not want_sprint:
+		_sprint_held = false
+	if aim_pressed and sprinting:
+		# a fresh press of aim brakes a sprint
+		want_sprint = false
+	if want_sprint and not sprinting:
+		sprinting = true
+		_aim_stale = c.aim
+		pending_t = -1.0
+		_break_reload()
+		emit({"t": "sprint", "on": true})
+	elif sprinting and not want_sprint:
+		sprinting = false
+		emit({"t": "sprint", "on": false})
+
+	if aim_toggle:
+		if aim_pressed:
+			_aim_on = not _aim_on
+	else:
+		_aim_on = c.aim
+	var want_aim := _aim_on and not sprinting and not _aim_stale and phase != Phase.CLEAR
+	if want_aim and view == View.FREE:
+		_raise(c)
+	elif not want_aim and view != View.FREE:
+		_lower()
+		if aim_toggle:
+			_aim_on = false
+
+	if c.precision and view != View.FREE:
+		view = View.PRECISION if view == View.SHOULDER else View.SHOULDER
+		_anchor()
+		# precision is the player's own aim: assistance lets go
+		assist_left = 0.0
+		lock_id = -1
+		emit({"t": "precision", "on": view == View.PRECISION})
 	if c.swap:
-		cam_side = -cam_side
-		emit({"t": "swap", "side": cam_side})
-	cam_side_k = move_toward(cam_side_k, cam_side, dt * 5.0)
-	var want_aim := 1.0 if c.aim else 0.0
-	aim_k = move_toward(aim_k, want_aim, dt / maxf(T.aim_ease, 0.01))
-	zoom_k = move_toward(zoom_k, 1.0 if (c.zoom and c.aim) else 0.0, dt * 6.0)
+		shoulder = -shoulder
+		_anchor()
+		emit({"t": "swap", "side": shoulder})
+	if c.reload:
+		_request_reload()
+
+
+func _raise(c: Controls) -> void:
+	view = View.SHOULDER
+	raise_t = time
+	ready_t = time + T.min_raise
+	assist_turned = 0.0
+	_anchor()
+	if profile(c) != Assist.MANUAL and time - lowered_t >= T.assist_rearm:
+		_acquire(profile(c) == Assist.LOCK)
+	emit({"t": "ready_up"})
+
+
+func _lower() -> void:
+	view = View.FREE
+	pending_t = -1.0
+	assist_left = 0.0
+	assist_id = -1
+	lock_id = -1
+	lowered_t = time
+	_anchor()
+	emit({"t": "ready_down"})
+
+
+## Keeps the point under the reticle where it is while the framing changes.
+func _anchor() -> void:
+	anchor_on = true
+	anchor_blocked = false
+	anchor_point = reticle_point
+
+
+# -------------------------------------------------------------------- look
+
+func _look(c: Controls, dt: float) -> void:
 	var v := c.look
 	var mag := v.length()
 	var out := Vector2.ZERO
 	if mag > T.stick_deadzone:
 		var k := pow(clampf((mag - T.stick_deadzone) / (1.0 - T.stick_deadzone), 0.0, 1.0), T.stick_curve)
 		out = v / mag * k
-	var rate := lerpf(T.stick_speed, T.aim_stick_speed, aim_k)
-	rate = lerpf(rate, rate * 0.55, zoom_k)
-	# aim assist only ever slows the stick: it never moves the view
+	if invert_y:
+		out.y = -out.y
+	var scale := lerpf(lerpf(1.0, T.ready_look, aim_k), T.precision_look, prec_k)
+	var who := profile(c)
+
+	# crossing a robot's outline slows the stick a little. It never turns the view.
 	var slow := 0.0
-	if aim_assist_on and mag > T.stick_deadzone:
-		var near := PI
+	if who != Assist.MANUAL and view != View.FREE and mag > T.stick_deadzone and mag < T.flick:
+		var gap := PI
 		var o := cam_pos
-		var d := cannon_dir()
+		var d := view_dir()
 		for r in robots:
 			if r.alive and r.wait <= 0.0:
-				near = minf(near, r.angle_from(o, d))
-		var limit := deg_to_rad(T.aim_assist_angle)
-		if near < limit:
-			slow = T.aim_assist * (1.0 - near / limit * 0.5)
-	assist_slow = move_toward(assist_slow, slow, dt * 6.0)
-	rate *= 1.0 - assist_slow
-	cam_yaw = wrapf(cam_yaw - out.x * deg_to_rad(rate) * dt - c.look_delta.x, -PI, PI)
-	var py := out.y * (-1.0 if invert_y else 1.0)
-	cam_pitch = clampf(cam_pitch + py * deg_to_rad(rate) * T.pitch_speed * dt - c.look_delta.y,
-		deg_to_rad(T.pitch_min), deg_to_rad(T.pitch_max))
+				gap = minf(gap, r.angle_gap(o, d))
+		var strength := minf(T.assist_slow, T.precision_slow) if view == View.PRECISION else T.assist_slow
+		slow = strength * (1.0 - smoothstep(0.0, deg_to_rad(T.assist_margin), gap))
+	assist_slow_k = move_toward(assist_slow_k, slow, dt * 3.0)
+	scale *= 1.0 - assist_slow_k
+
+	# stick rates are per second; a mouse's movement is already a distance
+	var turn := Vector2(-out.x * deg_to_rad(T.stick_h) * scale * dt - c.look_delta.x,
+		out.y * deg_to_rad(T.stick_v) * scale * dt - c.look_delta.y)
+
+	# the one correction after a fresh raise
+	if assist_left > 0.0:
+		var target := robot_by_id(assist_id)
+		var to := assist_point - cam_pos
+		var err := Vector2(wrapf(yaw_of(to) - cam_yaw, -PI, PI), pitch_of(to) - cam_pitch)
+		var opposed := turn.length() > 0.0001 and turn.normalized().dot(err.normalized()) < -0.3
+		if target == null or not target.alive or opposed or err.length() < 0.0005 \
+				or view == View.PRECISION or not _sees(cam_pos, assist_point):
+			assist_left = 0.0
+		else:
+			var give := minf(assist_budget * minf(dt, assist_left) / T.assist_time, err.length())
+			give = minf(give, deg_to_rad(T.assist_cap) - deg_to_rad(assist_turned))
+			if give > 0.0:
+				var by := err.normalized() * give
+				turn += by
+				assist_turned += rad_to_deg(give)
+			assist_left -= dt
+
+	# body lock: the view follows one torso until something breaks it
+	if lock_id >= 0:
+		var held := robot_by_id(lock_id)
+		if held == null or not held.alive or view != View.SHOULDER or mag >= T.flick or not _sees(cam_pos, held.core_point()):
+			lock_id = -1
+			emit({"t": "lock", "on": false})
+		else:
+			var to2 := held.core_point() - cam_pos
+			var err2 := Vector2(wrapf(yaw_of(to2) - cam_yaw, -PI, PI), pitch_of(to2) - cam_pitch)
+			turn += err2.limit_length(deg_to_rad(T.lock_rate) * dt)
+
+	cam_yaw = wrapf(cam_yaw + turn.x, -PI, PI)
+	cam_pitch = clampf(cam_pitch + turn.y, deg_to_rad(T.pitch_min), deg_to_rad(T.pitch_max))
 
 
-## The cannon chases the camera. It is heavy: it has a top speed.
-func _swing(c: Controls, dt: float) -> void:
-	var rate := T.swing
-	if cstate == Cannon.BEAM and beam_stage == 3:
-		rate = T.swing_beam
-	elif cstate == Cannon.CHARGING and stage >= 3:
-		rate = T.swing_stage3
-	elif cstate == Cannon.CHARGING and stage == 2:
-		rate = lerpf(T.swing, T.swing_stage3, 0.5)
-	var step_max := deg_to_rad(rate) * dt
-	var want_yaw := cam_yaw
-	var want_pitch := cam_pitch
-	if not aim_mode(c):
-		# carried: it may trail up to a quarter turn from the legs, no further
-		var off := clampf(wrapf(cam_yaw - hull_yaw, -PI, PI), -deg_to_rad(100.0), deg_to_rad(100.0))
-		want_yaw = hull_yaw + off
-	var dy := wrapf(want_yaw - turret_yaw, -PI, PI)
-	var dp := want_pitch - cannon_pitch
-	var gap := Vector2(dy, dp).length()
-	if gap <= step_max or gap < 0.00001:
-		turret_yaw = want_yaw
-		cannon_pitch = want_pitch
-	else:
-		turret_yaw = wrapf(turret_yaw + dy / gap * step_max, -PI, PI)
-		cannon_pitch += dp / gap * step_max
-
-
-# ------------------------------------------------------------------ cannon
-
-func _cannon(c: Controls, dt: float) -> void:
-	match cstate:
-		Cannon.IDLE:
-			if phase == Phase.CLEAR:
-				pass
-			elif trig_down and trig_armed:
-				trig_armed = false
-				cstate = Cannon.CHARGING
-				charge_t = 0.0
-				stage = 0
-				over_t = 0.0
-				over_warned = false
-				bonus_on = bonus_ready
-				emit({"t": "charge_start", "bonus": bonus_on})
-			elif c.vent and heat > 0.5 and dash_t <= 0.0:
-				cstate = Cannon.VENTING
-				vent_t = 0.0
-				vent_band = heat > T.vent_band_from
-				vent_slow = false
-				vent_in_band = false
-				emit({"t": "vent_start", "band": vent_band})
-		Cannon.CHARGING:
-			charge_t += dt
-			var s := 0
-			for i in 3:
-				if charge_t >= T.time_to_stage(i + 1, bonus_on):
-					s = i + 1
-			if s > stage:
-				stage = s
-				emit({"t": "stage", "n": stage})
-			if c.cancel:
-				heat = minf(heat + T.cancel_heat, T.heat_max)
-				since_shot = 0.0
-				cstate = Cannon.IDLE
-				bonus_ready = false
-				emit({"t": "cancel"})
-				if heat >= T.heat_max:
-					_overheat()
-			elif not trig_down:
-				if stage == 0:
-					cstate = Cannon.IDLE
-					emit({"t": "fizzle"})
-				else:
-					_release(stage)
-			elif stage >= 3:
-				over_t += dt
-				if not over_warned and over_t >= T.overcharge_hold * 0.3:
-					over_warned = true
-					emit({"t": "overcharge_warn"})
-				if over_t >= T.overcharge_hold:
-					_release(3)
-		Cannon.PREFIRE:
-			prefire_t -= dt
-			if prefire_t <= 0.0:
-				_shoot()
-		Cannon.BEAM:
-			pass
-		Cannon.VENTING:
-			vent_t += dt
-			if trig_down and trig_armed:
-				trig_armed = false
-				if vent_band and heat <= T.vent_band_hi and heat >= T.vent_band_lo:
-					_perfect_vent()
-					return
-				if not vent_slow:
-					vent_slow = true
-					vent_band = false
-					emit({"t": "vent_miss"})
-			if vent_t >= T.vent_plant:
-				heat = maxf(heat - (T.vent_slow_rate if vent_slow else T.vent_rate) * dt, 0.0)
-			var in_band := vent_band and heat <= T.vent_band_hi and heat >= T.vent_band_lo
-			if in_band and not vent_in_band:
-				emit({"t": "vent_band"})
-			vent_in_band = in_band
-			if heat <= 0.0:
-				cstate = Cannon.IDLE
-				emit({"t": "vent_done"})
-			elif not c.vent:
-				cstate = Cannon.IDLE
-				emit({"t": "vent_stop"})
-		Cannon.OVERHEAT:
-			heat = maxf(heat - T.overheat_cool * dt, 0.0)
-			if heat <= 0.0:
-				cstate = Cannon.IDLE
-				emit({"t": "overheat_end"})
-
-
-func _release(s: int) -> void:
-	fire_stage = s
-	prefire_t = T.prefire
-	cstate = Cannon.PREFIRE
-	emit({"t": "release", "stage": s})
-
-
-func _shoot() -> void:
-	var s := fire_stage
-	shots += 1
-	since_shot = 0.0
-	bonus_ready = false
-	bonus_on = false
-	_shot_kills = 0
-	_beam_done.clear()
-	heat = minf(heat + T.stage_heat[s - 1], T.heat_max)
-	beam_stage = s
-	beam_t = 0.0
-	_aim_beam()
-	emit({"t": "fire", "stage": s, "from": beam_from, "dir": beam_dir})
-	freeze_t = T.stage_freeze[s - 1] * T.freeze
-	var back := -Vector3(beam_dir.x, 0, beam_dir.z).normalized()
-	if s < 3:
-		slide_tau = 0.14 if s == 1 else 0.2
-		slide += back * (T.stage_recoil[s - 1] * T.recoil / slide_tau)
-	cstate = Cannon.BEAM
-	_beam_hits(true)
-	if s == 1:
-		_end_beam()
-
-
-func _end_beam() -> void:
-	emit({"t": "beam_end", "stage": beam_stage})
-	best_multi = maxi(best_multi, _shot_kills)
-	if heat >= T.heat_max:
-		_overheat()
-	else:
-		cstate = Cannon.IDLE
-
-
-func _overheat() -> void:
-	heat = T.heat_max
-	cstate = Cannon.OVERHEAT
-	emit({"t": "overheat"})
-
-
-func _perfect_vent() -> void:
-	heat = 0.0
-	cstate = Cannon.IDLE
-	bonus_ready = true
-	perfect_vents += 1
-	var down := 0
+## Picks the torso a fresh raise may correct toward, if there is one: live,
+## on screen, within range and a few degrees of the centre, in clear view and
+## with a clear lane from the muzzle. The best score wins; ties go to the
+## lower id.
+func _acquire(lock: bool) -> void:
+	assist_id = -1
+	var best := 1.0e9
+	var o := cam_pos
+	var d := view_dir()
 	for r in robots:
-		if r.alive and r.wait <= 0.0 and (r.pos - pos).length() <= T.blast_radius + T.robot_radius:
-			r.knock_down(pos)
-			down += 1
-	emit({"t": "vent_perfect", "pos": pos, "down": down})
+		if not r.alive or r.wait > 0.0:
+			continue
+		var p := r.core_point()
+		var to := p - o
+		var dist := to.length()
+		var angle := rad_to_deg(d.angle_to(to))
+		if dist > T.assist_range or angle > T.assist_angle or not on_screen(p):
+			continue
+		if not _sees(o, p) or not _sees(mount() + dir_of(yaw_of(to)) * BORE_LENGTH, p):
+			continue
+		var score := 0.8 * pow(angle / T.assist_angle, 2.0) + 0.2 * pow(dist / T.assist_range, 2.0)
+		if score < best - 0.000001 or (absf(score - best) <= 0.000001 and r.id < assist_id):
+			best = score
+			assist_id = r.id
+			assist_point = p
+	if assist_id < 0:
+		return
+	if lock:
+		lock_id = assist_id
+		emit({"t": "lock", "on": true, "id": lock_id})
+		return
+	# no correction if the reticle is already on that robot
+	if reticle_robot == assist_id:
+		return
+	var to2 := assist_point - o
+	var err := Vector2(wrapf(yaw_of(to2) - cam_yaw, -PI, PI), pitch_of(to2) - cam_pitch).length()
+	assist_budget = minf(err, deg_to_rad(T.assist_cap))
+	assist_left = T.assist_time
+	corrections += 1
 
 
-## Points the beam from the muzzle at what the bracket is on.
-func _aim_beam() -> void:
-	beam_from = muzzle()
-	var to := aim_point - beam_from
-	if to.length() > 1.5 and to.normalized().dot(cannon_dir()) > 0.5:
-		beam_dir = to.normalized()
-	else:
-		beam_dir = cannon_dir()
-
-
-## Everything the beam is touching this frame.
-func _beam_hits(first: bool) -> void:
-	var wall := world.ray(beam_from, beam_dir, T.beam_range)
-	var end: float = wall["dist"]
-	if beam_stage == 3:
-		# the rail passes through every robot on the line
-		for r in robots:
-			if not r.alive:
-				continue
-			for s: Array in r.shapes():
-				var key := "%d:%s" % [r.id, s[0]]
-				if _beam_done.has(key):
-					continue
-				var d := RobotSim._ray_capsule(beam_from, beam_dir, s[1], s[2], s[3])
-				if d >= 0.0 and d < end:
-					_beam_done[key] = true
-					r.take_hit(s[0], 3, beam_from + beam_dir * d, beam_dir)
-					if not r.alive:
-						break
-	elif first:
-		var best := {}
-		var who: RobotSim = null
-		for r in robots:
-			var h := r.hit_test(beam_from, beam_dir, end)
-			if not h.is_empty() and (best.is_empty() or h["dist"] < best["dist"]):
-				best = h
-				who = r
-		if who != null:
-			end = best["dist"]
-			who.take_hit(best["part"], beam_stage, best["pos"], beam_dir)
-			wall = {"kind": "robot", "normal": -beam_dir}
-	beam_len = end
-	beam_to = beam_from + beam_dir * end
-	if wall["kind"] != "none" and wall["kind"] != "robot":
-		emit({"t": "impact" if first else "scorch", "pos": beam_to, "normal": wall["normal"],
-			"kind": wall["kind"], "stage": beam_stage})
-
-
-func _beam(dt: float) -> void:
-	beam_t += dt
-	var length := T.lance_time if beam_stage == 2 else T.rail_time
-	_aim_beam()
-	if beam_stage == 3:
-		# the rail shoves her backward for as long as it burns
-		var k := clampf(beam_t / length, 0.0, 1.0)
-		var back := -Vector3(beam_dir.x, 0, beam_dir.z).normalized()
-		var v := T.stage_recoil[2] * T.recoil / length * (1.6 - 1.2 * k)
-		pos = world.resolve(pos + back * v * dt, T.player_radius, false)
-		_beam_hits(false)
-	else:
-		var wall := world.ray(beam_from, beam_dir, T.beam_range)
-		var end: float = wall["dist"]
-		for r in robots:
-			var h := r.hit_test(beam_from, beam_dir, end)
-			if not h.is_empty():
-				end = h["dist"]
-		beam_len = end
-		beam_to = beam_from + beam_dir * end
-	if beam_t >= length:
-		_end_beam()
-
-
-func _cool(dt: float) -> void:
-	if cstate == Cannon.IDLE and since_shot >= T.cool_delay and heat > 0.0:
-		heat = maxf(heat - T.cool_rate * dt, 0.0)
+## Nothing of the room stands between two points.
+func _sees(from: Vector3, to: Vector3) -> bool:
+	var gap := to - from
+	var dist := gap.length()
+	if dist < 0.01:
+		return true
+	return world.ray(from, gap / dist, dist)["kind"] == "none"
 
 
 # ---------------------------------------------------------------- movement
 
 func _move(c: Controls, dt: float) -> void:
 	var before := pos
-	var planted := cstate == Cannon.VENTING
-	var railing := cstate == Cannon.BEAM and beam_stage == 3
 	var stick := c.move.limit_length(1.0)
 	var mag := stick.length()
-	if mag < 0.12:
+	if mag < 0.12 or stun_t > 0.0:
 		mag = 0.0
-	var flat_f := dir_of(cam_yaw)
-	var flat_r := right_of(cam_yaw)
-	var want := (flat_f * stick.y + flat_r * stick.x)
+	var want := dir_of(cam_yaw) * stick.y + right_of(cam_yaw) * stick.x
 	want = want.normalized() if mag > 0.0 else Vector3.ZERO
-
-	# the dash burns heat to throw her four metres
-	if c.dash and dash_t <= 0.0 and not planted and not railing and cstate != Cannon.OVERHEAT:
-		if dash_cd <= 0.0 and heat >= T.dash_heat:
-			heat -= T.dash_heat
-			dash_t = T.dash_time
-			dash_cd = T.dash_cooldown
-			dash_dir = want if mag > 0.0 else dir_of(hull_yaw) * (-1.0 if reversing else 1.0)
-			emit({"t": "dash", "dir": dash_dir, "pos": pos})
-		elif dash_cd <= 0.0:
-			dash_cd = 0.45
-			emit({"t": "dash_cough"})
-	elif c.dash and cstate == Cannon.OVERHEAT:
-		emit({"t": "dash_cough"})
-
-	var top := T.walk_speed
-	if cstate == Cannon.OVERHEAT:
-		top = T.walk_speed * T.overheat_speed
-	elif cstate == Cannon.CHARGING or cstate == Cannon.PREFIRE:
-		top = T.stage3_speed if stage >= 3 else T.charge_speed
-	elif aim_mode(c):
-		top = lerpf(T.walk_speed, T.aim_speed, maxf(aim_k, 1.0 if since_shot < 0.7 else 0.0))
-	var target := 0.0
 	var old_yaw := hull_yaw
-	var in_aim := aim_mode(c)
-	if planted or railing:
-		mag = 0.0
-	if mag > 0.0:
-		var want_yaw := yaw_of(want)
-		var off_cam := absf(wrapf(want_yaw - cam_yaw, -PI, PI))
-		# pulled back while aiming: she backs up instead of turning her back
-		if in_aim:
-			reversing = off_cam > deg_to_rad(100.0 if not reversing else 80.0)
-		else:
-			reversing = false
-		var face := want_yaw + (PI if reversing else 0.0)
-		if in_aim:
-			var lim := deg_to_rad(80.0)
-			face = cam_yaw + clampf(wrapf(face - cam_yaw, -PI, PI), -lim, lim)
-		hull_yaw = rotate_toward(hull_yaw, face, deg_to_rad(T.hull_turn) * dt)
-		var push_dir := dir_of(hull_yaw) * (-1.0 if reversing else 1.0)
-		var align := clampf((push_dir.dot(want) - 0.25) / 0.6, 0.0, 1.0)
-		target = top * mag * align * (-T.reverse_speed if reversing else 1.0)
-	else:
-		# standing: the legs shuffle round when the torso twists too far
+	if view != View.FREE:
+		# ready: she strafes, facing where the cannon points. Her legs follow
+		# her upper body once it has twisted far enough.
+		var top := T.walk_speed * lerpf(T.ready_strafe, T.precision_strafe, prec_k)
+		var target := want * top * mag
+		var braking := target.length() < vel.length() - 0.01 or target.dot(vel) < 0.0
+		vel = vel.move_toward(target, T.walk_speed * T.ready_strafe / (T.aim_stop_time if braking else T.aim_accel_time) * dt)
 		var tw := twist()
-		var lim2 := deg_to_rad(T.twist_limit)
-		if absf(tw) > lim2 and not planted:
-			hull_yaw = rotate_toward(hull_yaw, turret_yaw - signf(tw) * lim2 * 0.6, deg_to_rad(T.hull_turn) * dt)
+		var lim := deg_to_rad(T.twist_limit)
+		if absf(tw) > lim:
+			hull_yaw = rotate_toward(hull_yaw, turret_yaw - signf(tw) * lim * 0.5, deg_to_rad(T.aim_hull_turn) * dt)
+	else:
+		# free: her legs turn to the way she is told to go, then carry her
+		var top2 := T.sprint_speed if sprinting else T.walk_speed
+		var ahead := 0.0
+		if mag > 0.0:
+			hull_yaw = rotate_toward(hull_yaw, yaw_of(want), deg_to_rad(T.sprint_turn if sprinting else T.hull_turn) * dt)
+			ahead = top2 * (1.0 if sprinting else mag) * clampf((dir_of(hull_yaw).dot(want) - 0.25) / 0.6, 0.0, 1.0)
+		var target2 := dir_of(hull_yaw) * ahead
+		var gaining := target2.length() > vel.length()
+		vel = vel.move_toward(target2, T.walk_speed / (T.accel_time if gaining else T.stop_time) * dt)
 	hull_yaw = wrapf(hull_yaw, -PI, PI)
 	turning = wrapf(hull_yaw - old_yaw, -PI, PI) / maxf(dt, 0.0001)
-	var gaining := absf(target) > absf(speed) and (absf(speed) < 0.01 or signf(target) == signf(speed))
-	var rate := T.walk_speed / T.accel_time if gaining else T.walk_speed / T.stop_time
-	if planted:
-		rate *= 3.0
-	speed = move_toward(speed, target, rate * dt)
+	speed = vel.dot(dir_of(hull_yaw))
+	strafe = vel.dot(right_of(hull_yaw))
 
-	if dash_t > 0.0:
-		var u := 1.0 - dash_t / T.dash_time
-		var v := T.dash_dist / T.dash_time * 1.5 * (1.0 - u * u)
-		pos += dash_dir * v * minf(dt, dash_t)
-		dash_t -= dt
-		speed = move_toward(speed, 0.0, rate * dt)
-	else:
-		pos += dir_of(hull_yaw) * speed * dt
+	pos += vel * dt
 	if slide.length_squared() > 0.00001:
 		pos += slide * dt
-		slide *= exp(-dt / slide_tau)
+		slide *= exp(-dt / 0.2)
 	pos = world.resolve(pos, T.player_radius, false)
 	pos.y = 0.0
 	# keep her out of the robots
@@ -728,23 +771,25 @@ func _move(c: Controls, dt: float) -> void:
 	var moved := pos - before
 	moved.y = 0.0
 	ground_speed = moved.length() / maxf(dt, 0.0001)
-	if dash_t <= 0.0 and absf(speed) > 0.15 or absf(turning) > 0.6:
-		step_dist += absf(speed) * dt + absf(turning) * 0.22 * dt
-		if step_dist >= T.stride:
-			step_dist -= T.stride
+	if vel.length() > 0.15 or absf(turning) > 0.6:
+		step_dist += vel.length() * dt + absf(turning) * 0.22 * dt
+		var stride := T.stride * (1.3 if sprinting else 1.0)
+		if step_dist >= stride:
+			step_dist -= stride
 			step_foot = 1 - step_foot
 			emit({"t": "step", "foot": step_foot, "pos": pos + right_of(hull_yaw) * (0.16 if step_foot == 1 else -0.16),
-				"heavy": absf(speed) > T.walk_speed * 0.8})
+				"heavy": sprinting or vel.length() > T.walk_speed * 0.8})
 
 
 ## After she falls: let everything settle.
 func _coast(dt: float) -> void:
-	speed = move_toward(speed, 0.0, dt * 6.0)
+	vel = vel.move_toward(Vector3.ZERO, dt * 6.0)
+	speed = 0.0
+	strafe = 0.0
 	if slide.length_squared() > 0.00001:
 		pos = world.resolve(pos + slide * dt, T.player_radius, false)
-		slide *= exp(-dt / slide_tau)
+		slide *= exp(-dt / 0.2)
 	ground_speed = 0.0
-	aim_k = move_toward(aim_k, 0.0, dt * 4.0)
 
 
 func hurt(dmg: float, dir: Vector3, from_id: int) -> void:
@@ -752,88 +797,362 @@ func hurt(dmg: float, dir: Vector3, from_id: int) -> void:
 		return
 	hp -= dmg
 	since_hurt = 0.0
-	slide_tau = 0.2
+	stun_t = T.stun_time
+	pending_t = -1.0
+	_break_reload()
 	slide += Vector3(dir.x, 0, dir.z).normalized() * 6.5
 	emit({"t": "hurt", "dmg": dmg, "dir": dir, "id": from_id, "hp": hp})
 	if hp <= 0.0:
 		hp = 0.0
 		phase = Phase.DEAD
 		phase_t = 0.0
-		if cstate == Cannon.BEAM:
-			emit({"t": "beam_end", "stage": beam_stage})
-		cstate = Cannon.IDLE
+		sprinting = false
+		if view != View.FREE:
+			_lower()
+		need_release = true
 		emit({"t": "dead"})
-
-
-## A robot is winding up where she cannot see it: time slows so she can react.
-func reflex() -> void:
-	if reflex_cd > 0.0 or phase != Phase.FIGHT:
-		return
-	reflex_t = T.reflex_time
-	reflex_cd = T.reflex_cooldown
-	emit({"t": "reflex"})
 
 
 func robot_destroyed(r: RobotSim) -> void:
 	kills += 1
 	_shot_kills += 1
 	best_multi = maxi(best_multi, _shot_kills)
-	emit({"t": "robot_dead", "id": r.id, "pos": r.pos, "cause": r.cause})
+	emit({"t": "robot_dead", "id": r.id, "pos": r.pos, "cause": r.cause, "kind": r.kind})
+
+
+# ------------------------------------------------------------------- bolts
+
+## A carrier's shot: it flies straight and can be side-stepped.
+func fire_bolt(from: Vector3, dir: Vector3, owner: int) -> void:
+	bolts.append({"pos": from, "dir": dir, "life": 4.0, "id": owner})
+	emit({"t": "bolt", "id": owner, "from": from, "dir": dir})
+
+
+func _bolts(dt: float) -> void:
+	var keep: Array[Dictionary] = []
+	for b in bolts:
+		var from: Vector3 = b["pos"]
+		var dir: Vector3 = b["dir"]
+		var reach := T.carrier_bolt_speed * dt
+		var wall := world.ray(from, dir, reach)
+		var stop: float = wall["dist"]
+		# her body: an upright capsule
+		var hit := RobotSim.ray_capsule(from, dir, pos + Vector3(0, 0.45, 0), pos + Vector3(0, 1.55, 0), 0.5)
+		if phase != Phase.DEAD and hit >= 0.0 and hit <= stop:
+			hurt(T.carrier_bolt, dir, b["id"])
+			emit({"t": "bolt_hit", "pos": from + dir * hit, "normal": -dir, "kind": "player"})
+			continue
+		if wall["kind"] != "none":
+			emit({"t": "bolt_hit", "pos": wall["pos"], "normal": wall["normal"], "kind": wall["kind"]})
+			continue
+		b["pos"] = from + dir * reach
+		b["life"] = float(b["life"]) - dt
+		if float(b["life"]) > 0.0:
+			keep.append(b)
+	bolts = keep
 
 
 # ------------------------------------------------------------------ camera
 
-func _update_camera(dt: float) -> void:
-	var f := cam_dir()
-	var r := right_of(cam_yaw)
-	var pivot := pos + Vector3(0, T.cam_height, 0)
-	var side := lerpf(T.cam_side, T.aim_side, aim_k) * cam_side_k
-	# keep the shoulder out of the walls
-	if absf(side) > 0.01:
-		var sdir := r * signf(side)
-		var sh := world.ray(pivot, sdir, absf(side) + 0.35)
-		side = signf(side) * minf(absf(side), maxf(float(sh["dist"]) - 0.35, 0.0))
-	var shoulder := pivot + r * side
-	var want := lerpf(T.cam_dist, T.aim_dist, aim_k)
-	var back := world.ray(shoulder, -f, want + 0.35)
-	var gap := float(back["dist"])
-	var room := maxf(gap - 0.35, clampf(gap - 0.13, 0.0, 0.3))
-	if dt <= 0.0:
-		cam_arm = minf(want, room)
+## The kick from a shot: up over T.recoil_rise seconds, gone by T.recoil_settle.
+func _recoil() -> void:
+	var t := time - last_shot_t
+	recoil_pitch = 0.0
+	if still_camera or t < 0.0 or t >= T.recoil_settle:
+		return
+	var peak := deg_to_rad(T.recoil)
+	if t < T.recoil_rise:
+		recoil_pitch = peak * smooth(t / maxf(T.recoil_rise, 0.0001))
 	else:
-		cam_arm = minf(move_toward(cam_arm, want, dt * 5.0), room)
-	# with something close behind her the camera would sit on her helmet, so
-	# it climbs and looks over it instead. It keeps looking the same way, so
-	# the crosshair does not move.
-	var lift_want := T.cam_lift * (1.0 - smoothstep(0.8, 2.0, cam_arm))
+		recoil_pitch = peak * (1.0 - smooth((t - T.recoil_rise) / maxf(T.recoil_settle - T.recoil_rise, 0.0001)))
+
+
+func _cam_pivot() -> Vector3:
+	return pos + Vector3(0, T.cam_pivot, 0)
+
+
+func _frame_side(aim: float, prec: float) -> float:
+	return lerpf(lerpf(T.free_side, T.ready_side, aim), T.precision_side, prec)
+
+
+func _frame_dist(aim: float, prec: float) -> float:
+	return lerpf(lerpf(T.cam_dist, T.ready_dist, aim), T.precision_dist, prec)
+
+
+## Where the camera would sit in open space for these blends and this view.
+func _cam_ideal(aim: float, prec: float, side: float, yaw: float, pitch: float) -> Vector3:
+	return _cam_pivot() + right_of(yaw) * _frame_side(aim, prec) * side - dir_of(yaw, pitch) * _frame_dist(aim, prec)
+
+
+func _update_camera(dt: float) -> void:
+	var a0 := smooth(aim_k)
+	var p0 := smooth(prec_k)
+	var s0 := side_k
+	if dt > 0.0:
+		var want_aim := 1.0 if view != View.FREE else 0.0
+		aim_k = move_toward(aim_k, want_aim, dt / maxf(T.aim_blend if want_aim > aim_k else T.lower_blend, 0.001))
+		prec_k = move_toward(prec_k, 1.0 if view == View.PRECISION else 0.0, dt / maxf(T.lower_blend, 0.001))
+		side_k = move_toward(side_k, shoulder, dt * 2.0 / maxf(T.swap_blend, 0.001))
+	else:
+		aim_k = 1.0 if view != View.FREE else 0.0
+		prec_k = 1.0 if view == View.PRECISION else 0.0
+		side_k = shoulder
+	var a1 := smooth(aim_k)
+	var p1 := smooth(prec_k)
+	var s1 := side_k
+
+	# while the framing blends, turn the view just enough that the anchored
+	# point keeps its place on the screen. Whatever the stick has added since
+	# stays added.
+	if anchor_on:
+		var total := cam_pitch + recoil_pitch
+		var from := anchor_point - _cam_ideal(a0, p0, s0, cam_yaw, total)
+		var off_yaw := wrapf(cam_yaw - yaw_of(from), -PI, PI)
+		var off_pitch := total - pitch_of(from)
+		var yaw := cam_yaw
+		var pitch := total
+		for i in 4:
+			var to := anchor_point - _cam_ideal(a1, p1, s1, yaw, pitch)
+			yaw = yaw_of(to) + off_yaw
+			pitch = pitch_of(to) + off_pitch
+		var seen := anchor_point - _cam_ideal(a1, p1, s1, yaw, pitch)
+		if from.length() < 1.0 or world.ray(anchor_point - seen, seen.normalized(), seen.length() - 0.3)["kind"] != "none":
+			# scenery has come between: let the point go rather than turn through a wall
+			anchor_on = false
+			anchor_blocked = true
+		else:
+			cam_yaw = wrapf(yaw, -PI, PI)
+			cam_pitch = clampf(pitch - recoil_pitch, deg_to_rad(T.pitch_min), deg_to_rad(T.pitch_max))
+		var settled := is_equal_approx(aim_k, 1.0 if view != View.FREE else 0.0) \
+			and is_equal_approx(prec_k, 1.0 if view == View.PRECISION else 0.0) and is_equal_approx(side_k, shoulder)
+		if settled:
+			anchor_on = false
+
+	var f := view_dir()
+	var r := right_of(cam_yaw)
+	var pivot := _cam_pivot()
+	var clear := T.probe_radius + T.probe_margin
+	# the shoulder: pull in from scenery at once, ease back out
+	var side := _frame_side(a1, p1) * s1
+	if absf(side) > 0.001:
+		var sh := world.ray(pivot, r * signf(side), absf(side) + clear)
+		var room := maxf(float(sh["dist"]) - clear, 0.0)
+		if room < cam_side_room or dt <= 0.0:
+			cam_side_room = room
+		else:
+			cam_side_room = move_toward(cam_side_room, room, dt * T.ready_side / maxf(T.probe_extend, 0.001))
+		side = signf(side) * minf(absf(side), cam_side_room)
+	var from_shoulder := pivot + r * side
+	# the boom behind her: the same
+	var want := _frame_dist(a1, p1)
+	var gap := float(world.ray(from_shoulder, -f, want + clear)["dist"])
+	var room2 := maxf(gap - clear, clampf(gap - 0.13, 0.0, 0.3))
+	if room2 < cam_arm_room or dt <= 0.0:
+		cam_arm_room = room2
+	else:
+		cam_arm_room = move_toward(cam_arm_room, room2, dt * 5.0)
+	cam_arm = minf(want, cam_arm_room)
+	# squeezed against a wall the camera would sit on her helmet, so it climbs
+	# and looks over it instead. It keeps looking the same way.
+	var lift_want := T.cam_lift * smoothstep(0.3, 0.75, 1.0 - cam_arm / maxf(want, 0.01))
 	cam_lift = lift_want if dt <= 0.0 else move_toward(cam_lift, lift_want, dt * 3.0)
-	var top := shoulder + Vector3(0, cam_lift, 0)
+	var top := from_shoulder + Vector3(0, cam_lift, 0)
 	var arm := cam_arm
 	if cam_lift > 0.01:
-		var gap2 := float(world.ray(top, -f, cam_arm + 0.35)["dist"])
-		arm = minf(arm, maxf(gap2 - 0.35, clampf(gap2 - 0.13, 0.0, 0.3)))
+		var gap2 := float(world.ray(top, -f, cam_arm + clear)["dist"])
+		arm = minf(arm, maxf(gap2 - clear, clampf(gap2 - 0.13, 0.0, 0.3)))
 	cam_pos = top - f * arm
 	cam_pos.y = maxf(cam_pos.y, 0.3)
-	cam_fov = lerpf(lerpf(T.cam_fov, T.aim_fov, aim_k), T.zoom_fov, zoom_k)
+	cam_fov = lerpf(lerpf(T.cam_fov, T.ready_fov, a1), T.precision_fov, p1)
 
 
-## Finds what the cannon is pointing at: the bracket.
-func _update_aim() -> void:
-	var d := cannon_dir()
+# ------------------------------------------------- the mark and the firing lane
+
+## The point under the centre of the screen: the first thing the camera's ray
+## meets beyond her, or a point at full range.
+func _find_reticle() -> void:
+	var d := view_dir()
 	# start beyond her so the ray cannot catch what is between her and the camera
-	var o := cam_pos + d * (cam_arm + 0.6)
-	var wall := world.ray(o, d, T.beam_range)
+	var o := cam_pos + d * (cam_arm + 0.5)
+	var wall := world.ray(o, d, T.shot_range)
 	var best: float = wall["dist"]
-	aim_robot = -1
-	aim_part = ""
+	reticle_zone = "world" if wall["kind"] != "none" else "none"
+	reticle_robot = -1
 	for r in robots:
+		if not r.alive or r.wait > 0.0:
+			continue
 		var h := r.hit_test(o, d, best)
 		if not h.is_empty():
 			best = h["dist"]
-			aim_robot = r.id
-			aim_part = h["part"]
-	aim_point = o + d * best
-	aim_dist = best
+			reticle_robot = r.id
+			reticle_zone = h["zone"]
+	reticle_point = o + d * best
+	reticle_dist = best
+
+
+## Her upper body swings the cannon onto the mark. It is quick but not
+## instant, and a shot waits for it.
+func _swing(dt: float) -> void:
+	var want_yaw := hull_yaw
+	var want_pitch := CARRY_PITCH
+	if view != View.FREE and phase != Phase.DEAD:
+		var to := reticle_point - mount()
+		want_yaw = yaw_of(to)
+		want_pitch = pitch_of(to)
+		# her waist only turns so far: past that the legs must come round
+		var lim := deg_to_rad(T.twist_max)
+		want_yaw = hull_yaw + clampf(wrapf(want_yaw - hull_yaw, -PI, PI), -lim, lim)
+	var dy := wrapf(want_yaw - turret_yaw, -PI, PI)
+	var dp := want_pitch - cannon_pitch
+	var gap := Vector2(dy, dp).length()
+	var step_max := deg_to_rad(T.swing) * dt
+	if gap <= step_max or gap < 0.00001:
+		turret_yaw = wrapf(want_yaw, -PI, PI)
+		cannon_pitch = want_pitch
+	else:
+		turret_yaw = wrapf(turret_yaw + dy / gap * step_max, -PI, PI)
+		cannon_pitch += dp / gap * step_max
+	aligned = false
+	if view != View.FREE:
+		var to2 := reticle_point - mount()
+		aligned = to2.length() > 0.01 and rad_to_deg(cannon_dir().angle_to(to2)) <= T.align
+
+
+## Checks the lane a shot would take. First the barrel itself, swept from her
+## body out to the mount and on to the muzzle, which catches a barrel pushed
+## through a thin wall. Then the line from the muzzle to the mark.
+func _find_lane() -> void:
+	lane = "clear"
+	lane_point = reticle_point
+	lane_zone = "none"
+	lane_robot = -1
+	if view == View.FREE:
+		return
+	var m := mount()
+	var z := muzzle()
+	var body := Vector3(pos.x, m.y, pos.z)
+	for seg: Array in [[body, m], [m, z]]:
+		var gap: Vector3 = (seg[1] as Vector3) - (seg[0] as Vector3)
+		var hit := world.ray(seg[0], gap.normalized(), gap.length() + 0.06)
+		if hit["kind"] != "none":
+			lane = "mount"
+			lane_point = hit["pos"]
+			return
+	var to := reticle_point - z
+	var dist := to.length()
+	if dist < 0.05 or to.dot(cannon_dir()) <= 0.0:
+		lane = "behind"
+		lane_point = z
+		return
+	var dir := to / dist
+	var wall := world.ray(z, dir, dist)
+	if wall["kind"] != "none" and float(wall["dist"]) < dist - 0.25:
+		lane = "scenery"
+		lane_point = wall["pos"]
+		return
+	# what the shot would touch first
+	var best: float = dist + 0.3
+	lane_zone = reticle_zone if reticle_robot < 0 else "none"
+	for r in robots:
+		if not r.alive or r.wait > 0.0:
+			continue
+		var h := r.hit_test(z, dir, best)
+		if not h.is_empty():
+			best = h["dist"]
+			lane_robot = r.id
+			lane_zone = h["zone"]
+			lane_point = h["pos"]
+
+
+# ----------------------------------------------------------------- trigger
+
+func _trigger() -> void:
+	if trig_pressed:
+		if view == View.FREE or sprinting:
+			pass                       # not ready: the press does nothing
+		elif stun_t > 0.0:
+			_refuse("stunned", "unavailable")
+		elif wstate == Weapon.RELOADING:
+			_refuse("reloading", "unavailable")
+		elif wstate == Weapon.EMPTY:
+			_refuse("empty", "dry")
+			if reserve > 0:
+				_request_reload()
+		elif maxf(next_shot_t, ready_t) - time > T.buffer:
+			# well before the cannon is ready: a quiet cue, nothing kept
+			_refuse("cycling" if next_shot_t > ready_t else "raising", "unavailable")
+		else:
+			pending_t = time
+	if pending_t < 0.0:
+		return
+	if can_fire():
+		if lane != "clear":
+			# a press against cover is thrown away: it must never fire later
+			_refuse("blocked: " + lane, "blocked")
+		else:
+			_commit()
+	elif time - pending_t > T.buffer + 0.00001:
+		_refuse("late", "unavailable")
+
+
+func _refuse(why: String, cue: String) -> void:
+	pending_t = -1.0
+	reject = why
+	emit({"t": cue, "why": why})
+
+
+## One shot: spend the round, find what it touches in order, then start the
+## cycle and the recoil. Everything else learns of it from the one event.
+func _commit() -> void:
+	pending_t = -1.0
+	reject = ""
+	mag -= 1
+	shot_id += 1
+	shots += 1
+	_shot_kills = 0
+	var from := muzzle()
+	var dir := (reticle_point - from).normalized()
+	var contacts: Array[Dictionary] = []
+	var done := {}
+	var o := from
+	var left := T.shot_range
+	var pierced := 0
+	var end := from + dir * left
+	while true:
+		var wall := world.ray(o, dir, left)
+		var best: float = wall["dist"]
+		var who: RobotSim = null
+		var touch := {}
+		for r in robots:
+			if not r.alive or r.wait > 0.0 or done.has(r.id):
+				continue
+			var h := r.hit_test(o, dir, best)
+			if not h.is_empty():
+				best = h["dist"]
+				who = r
+				touch = h
+		end = o + dir * best
+		if who == null:
+			if wall["kind"] != "none":
+				contacts.append({"kind": "world", "surface": wall["kind"], "zone": "", "id": -1, "pos": end,
+					"normal": wall["normal"], "outcome": "stop"})
+			break
+		done[who.id] = true
+		var result := who.take_shot(touch["zone"], end, dir)
+		contacts.append({"kind": who.kind, "zone": touch["zone"], "id": who.id, "pos": end, "normal": -dir,
+			"outcome": result["outcome"]})
+		if not result["soft"] or pierced >= T.pierce:
+			break
+		# through a soft target: on along the same line with what range is left
+		pierced += 1
+		left -= best
+		o = end
+	last_shot_t = time
+	next_shot_t = time + T.cycle
+	wstate = Weapon.CYCLING
+	best_multi = maxi(best_multi, _shot_kills)
+	emit({"t": "shot", "id": shot_id, "time": time, "from": from, "dir": dir, "to": end, "contacts": contacts,
+		"next": next_shot_t, "mag": mag})
 
 
 # ------------------------------------------------------------------- waves
@@ -855,8 +1174,8 @@ func _waves(dt: float) -> void:
 				emit({"t": "wave_clear", "n": wave})
 			if not wave_live:
 				wave_t += dt
-				if wave + 1 >= T.wave_sizes.size():
-					if wave_t >= 1.6 and cstate != Cannon.BEAM:
+				if wave + 1 >= T.waves.size():
+					if wave_t >= 1.6:
 						phase = Phase.CLEAR
 						phase_t = 0.0
 						emit({"t": "clear"})
@@ -867,7 +1186,7 @@ func _waves(dt: float) -> void:
 func _spawn_wave(n: int) -> void:
 	wave = n
 	wave_live = true
-	var count: int = T.wave_sizes[n]
+	var kinds: String = T.waves[n]
 	var order: Array[int] = []
 	for i in world.pipes.size():
 		order.append(i)
@@ -882,9 +1201,13 @@ func _spawn_wave(n: int) -> void:
 		if old.alive:
 			left.append(old)
 	robots = left
-	for i in count:
-		var r := RobotSim.new(self, next_id, order[i % order.size()], 0.4 + i * 1.6)
+	for i in kinds.length():
+		var r := RobotSim.new(self, next_id, order[i % order.size()], 0.4 + i * 1.6, "carrier" if kinds[i] == "c" else "scout")
 		next_id += 1
 		robots.append(r)
-		emit({"t": "spawn", "id": r.id, "pipe": r.pipe})
-	emit({"t": "wave", "n": n, "count": count})
+		emit({"t": "spawn", "id": r.id, "pipe": r.pipe, "kind": r.kind})
+	# each wave starts with the spare rounds topped up
+	if reserve < T.reserve:
+		reserve = T.reserve
+		emit({"t": "resupply", "rounds": T.reserve})
+	emit({"t": "wave", "n": n, "count": kinds.length()})

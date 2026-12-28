@@ -6,22 +6,32 @@ extends RefCounted
 ## It faces along yaw (0 is north, -Z). In its own space +X is its right,
 ## +Y up and -Z ahead. Its right arm is "arm_r".
 
-enum St { EMERGE, WALK, WINDUP, SLAM, RECOVER, STAGGER, DOWN, RAM_WINDUP, RAM, DEAD }
+enum St { EMERGE, WALK, WINDUP, SLAM, RECOVER, STAGGER, RAM_WINDUP, RAM, AIM, DEAD }
 
 const LIMBS: Array[String] = ["arm_l", "arm_r", "leg_l", "leg_r"]
 
 var id := 0
+## "scout": bare, one shot to the body ends it. "carrier": a shield on its
+## left arm covers its body from the front; the joint that holds the shield
+## shows beside it.
+var kind := "scout"
+## The carrier's shield: still held, how many times it has been hit, and how
+## far (0 to 1) a hit has knocked it aside for the moment.
+var shield := false
+var fractures := 0
+var shield_open := 0.0
+var shot_cd := 0.0
+var aim_at := Vector3.ZERO
 var pos := Vector3.ZERO
 var yaw := 0.0
 var st := St.EMERGE
 var st_t := 0.0
 ## What it still has. Losing "head" or "core" destroys it.
 var has := {"arm_l": true, "arm_r": true, "leg_l": true, "leg_r": true}
-var armor := 3
 var pipe := 0
 var alive := true
 var dead_t := 0.0
-## What destroyed it: "lance", "rail", "pulse" or "scrap".
+## What destroyed it: "rail" or "scrap".
 var cause := ""
 ## Distance walked, for footfalls and the walk cycle.
 var walk_dist := 0.0
@@ -32,19 +42,21 @@ var push := Vector3.ZERO
 var ram_dir := Vector3.ZERO
 var ram_hit := false
 var flash := 0.0
-## Whether this attack's wind-up began where the player could not see it.
-var windup_offscreen := false
+
+## Held still, for the tests and the practice dummies.
+var frozen := false
 
 var _sim: Sim
 var _step_side := 0
 
 
-func _init(sim: Sim, robot_id: int, from_pipe: int, delay: float) -> void:
+func _init(sim: Sim, robot_id: int, from_pipe: int, delay: float, what := "scout") -> void:
 	_sim = sim
 	id = robot_id
 	pipe = from_pipe
 	wait = delay
-	armor = sim.T.robot_armor
+	kind = what
+	shield = kind == "carrier"
 	pos = sim.world.pipe_point(pipe, 11.0)
 	var d: Vector3 = sim.world.pipes[pipe]["dir"]
 	yaw = atan2(-d.x, -d.z)
@@ -70,13 +82,12 @@ func crawling() -> bool:
 	return legs() < 2
 
 
-## 0 standing, 1 flat on the ground: eased by the view.
 func low() -> bool:
-	return crawling() or st == St.DOWN
+	return crawling()
 
 
 func attacking() -> bool:
-	return st == St.WINDUP or st == St.RAM_WINDUP or st == St.RAM
+	return st == St.WINDUP or st == St.RAM_WINDUP or st == St.RAM or st == St.AIM
 
 
 ## How far through a wind-up it is, 0 to 1.
@@ -85,6 +96,8 @@ func windup_k() -> float:
 		return clampf(st_t / _sim.T.robot_windup, 0.0, 1.0)
 	if st == St.RAM_WINDUP:
 		return clampf(st_t / _sim.T.robot_ram_windup, 0.0, 1.0)
+	if st == St.AIM:
+		return clampf(st_t / _sim.T.carrier_windup, 0.0, 1.0)
 	return 0.0
 
 
@@ -92,9 +105,21 @@ func to_world(local: Vector3) -> Vector3:
 	return pos + right() * local.x + Vector3.UP * local.y - forward() * local.z
 
 
-## The capsules a beam can hit: [part, a, b, radius] in world space.
+## The capsules a shot can hit: [zone, a, b, radius] in world space. A scout
+## is all soft: "core", "head" and its limbs. A carrier has its "core" (body
+## and head), the "actuator" that holds the shield, and "armor" (its legs and
+## gun arm, which stop a shot and take no harm).
 func shapes() -> Array:
 	var out: Array = []
+	if kind == "carrier":
+		out.append(["core", to_world(Vector3(0, 1.3, 0)), to_world(Vector3(0, 2.0, 0)), 0.42])
+		out.append(["core", to_world(Vector3(0, 2.38, -0.12)), to_world(Vector3(0, 2.44, -0.14)), 0.22])
+		if shield:
+			out.append(["actuator", actuator_point(), actuator_point() + Vector3(0, 0.12, 0), 0.2])
+		out.append(["armor", to_world(Vector3(0.86, 2.0, 0)), to_world(Vector3(0.95, 1.5, -0.75)), 0.24])
+		out.append(["armor", to_world(Vector3(-0.42, 1.15, 0)), to_world(Vector3(-0.46, 0.1, 0)), 0.23])
+		out.append(["armor", to_world(Vector3(0.42, 1.15, 0)), to_world(Vector3(0.46, 0.1, 0)), 0.23])
+		return out
 	if crawling():
 		out.append(["core", to_world(Vector3(0, 0.6, 0.35)), to_world(Vector3(0, 0.85, -0.45)), 0.5])
 		out.append(["head", to_world(Vector3(0, 1.0, -0.85)), to_world(Vector3(0, 1.05, -0.95)), 0.24])
@@ -107,60 +132,109 @@ func shapes() -> Array:
 		if has["leg_r"]:
 			out.append(["leg_r", to_world(Vector3(0.4, 0.45, 0.6)), to_world(Vector3(0.45, 0.2, 1.5)), 0.22])
 		return out
-	var k := 0.62 if st == St.DOWN else 1.0
-	out.append(["core", to_world(Vector3(0, 1.3 * k, 0)), to_world(Vector3(0, 2.0 * k, 0)), 0.5])
-	out.append(["head", to_world(Vector3(0, 2.38 * k, -0.16)), to_world(Vector3(0, 2.46 * k, -0.2)), 0.24])
+	out.append(["core", to_world(Vector3(0, 1.3, 0)), to_world(Vector3(0, 2.0, 0)), 0.5])
+	out.append(["head", to_world(Vector3(0, 2.38, -0.16)), to_world(Vector3(0, 2.46, -0.2)), 0.24])
 	var lift := windup_k() if st == St.WINDUP else 0.0
 	if has["arm_l"]:
-		out.append(["arm_l", to_world(Vector3(-0.86, 2.0 * k, 0)), to_world(Vector3(-0.95, (0.9 + lift * 1.7) * k, -lift * 0.5)), 0.27])
+		out.append(["arm_l", to_world(Vector3(-0.86, 2.0, 0)), to_world(Vector3(-0.95, 0.9 + lift * 1.7, -lift * 0.5)), 0.27])
 	if has["arm_r"]:
-		out.append(["arm_r", to_world(Vector3(0.86, 2.0 * k, 0)), to_world(Vector3(0.95, (0.9 + lift * 1.7) * k, -lift * 0.5)), 0.27])
+		out.append(["arm_r", to_world(Vector3(0.86, 2.0, 0)), to_world(Vector3(0.95, 0.9 + lift * 1.7, -lift * 0.5)), 0.27])
 	if has["leg_l"]:
-		out.append(["leg_l", to_world(Vector3(-0.42, 1.15 * k, 0)), to_world(Vector3(-0.46, 0.1, 0)), 0.23])
+		out.append(["leg_l", to_world(Vector3(-0.42, 1.15, 0)), to_world(Vector3(-0.46, 0.1, 0)), 0.23])
 	if has["leg_r"]:
-		out.append(["leg_r", to_world(Vector3(0.42, 1.15 * k, 0)), to_world(Vector3(0.46, 0.1, 0)), 0.23])
+		out.append(["leg_r", to_world(Vector3(0.42, 1.15, 0)), to_world(Vector3(0.46, 0.1, 0)), 0.23])
 	return out
+
+
+## The shield as a flat plate: centre, the directions along its width and
+## height, and half of each. Head on it covers the body exactly; a hit knocks
+## it out to the carrier's left for a moment.
+func shield_plate() -> Dictionary:
+	if not shield:
+		return {}
+	var turn := shield_open * 1.2
+	var along := (right() * cos(turn) + forward() * sin(turn)).normalized()
+	var hinge := to_world(Vector3(-0.85, 1.45, -0.75))
+	return {"c": hinge + along * 0.65, "ax": along, "ay": Vector3.UP, "hx": 0.65, "hy": 1.1}
+
+
+## The joint that holds the shield: it stands out past the shield's edge.
+func actuator_point() -> Vector3:
+	return to_world(Vector3(-1.08, 1.72, -0.5))
+
+
+## Where the carrier's bolt leaves its right arm.
+func gun_point() -> Vector3:
+	return to_world(Vector3(0.95, 1.5, -0.85))
 
 
 ## Where to point to hit its head and its chest.
 func head_point() -> Vector3:
 	if crawling():
 		return to_world(Vector3(0, 1.0, -0.9))
-	return to_world(Vector3(0, 2.42 * (0.62 if st == St.DOWN else 1.0), -0.18))
+	return to_world(Vector3(0, 2.42, -0.18))
 
 
 func core_point() -> Vector3:
 	if crawling():
 		return to_world(Vector3(0, 0.72, -0.05))
-	return to_world(Vector3(0, 1.65 * (0.62 if st == St.DOWN else 1.0), 0))
+	return to_world(Vector3(0, 1.65, 0))
 
 
-## The nearest capsule the ray passes through: {part, dist, pos} or {}.
+## The first zone the ray enters: {zone, dist, pos} or {}. Where the shield
+## and something behind it are entered at the same place, the shield wins.
 func hit_test(origin: Vector3, dir: Vector3, max_dist: float) -> Dictionary:
 	if not alive:
 		return {}
 	var best := {}
 	var best_d := max_dist
+	var plate := shield_plate()
+	if not plate.is_empty():
+		var d0 := _ray_plate(origin, dir, plate)
+		if d0 >= 0.0 and d0 < best_d:
+			best_d = d0
+			best = {"zone": "shield", "dist": d0, "pos": origin + dir * d0}
 	for s: Array in shapes():
-		var d := _ray_capsule(origin, dir, s[1], s[2], s[3])
-		if d >= 0.0 and d < best_d:
+		var d := ray_capsule(origin, dir, s[1], s[2], s[3])
+		if d >= 0.0 and d < best_d - (0.02 if best.get("zone", "") == "shield" else 0.0):
 			best_d = d
-			best = {"part": s[0], "dist": d, "pos": origin + dir * d}
+			best = {"zone": s[0], "dist": d, "pos": origin + dir * d}
 	return best
 
 
-## Smallest angle, in radians, between the ray and its head, chest or hips.
-func angle_from(origin: Vector3, dir: Vector3) -> float:
+## How far outside its outline the ray passes, as an angle in radians: 0 or
+## less means the ray crosses it.
+func angle_gap(origin: Vector3, dir: Vector3) -> float:
 	var best := PI
-	for p: Vector3 in [head_point(), core_point()]:
-		var to := p - origin
-		if to.dot(dir) <= 0.0:
-			continue
-		best = minf(best, dir.angle_to(to))
+	for s: Array in shapes():
+		for p: Vector3 in [s[1], s[2]]:
+			var to := p - origin
+			var along := to.dot(dir)
+			if along <= 0.1:
+				continue
+			var miss := (to - dir * along).length() - float(s[3])
+			best = minf(best, atan2(miss, along))
 	return best
 
 
-static func _ray_capsule(o: Vector3, d: Vector3, a: Vector3, b: Vector3, r: float) -> float:
+static func _ray_plate(o: Vector3, d: Vector3, plate: Dictionary) -> float:
+	var ax: Vector3 = plate["ax"]
+	var ay: Vector3 = plate["ay"]
+	var n := ax.cross(ay)
+	var denom := d.dot(n)
+	if absf(denom) < 0.00001:
+		return -1.0
+	var c: Vector3 = plate["c"]
+	var t := (c - o).dot(n) / denom
+	if t < 0.0:
+		return -1.0
+	var p := o + d * t - c
+	if absf(p.dot(ax)) > float(plate["hx"]) or absf(p.dot(ay)) > float(plate["hy"]):
+		return -1.0
+	return t
+
+
+static func ray_capsule(o: Vector3, d: Vector3, a: Vector3, b: Vector3, r: float) -> float:
 	# closest points between the ray and the capsule's spine
 	var ab := b - a
 	var ao := o - a
@@ -190,8 +264,14 @@ func step(dt: float) -> void:
 	if wait > 0.0:
 		wait -= dt
 		return
+	if frozen:
+		return
 	st_t += dt
 	var T := _sim.T
+	shot_cd = maxf(shot_cd - dt, 0.0)
+	# a struck shield is thrown wide, then comes back just before it recovers
+	var open := st == St.STAGGER and shield and st_t < T.shield_stagger - 0.12
+	shield_open = move_toward(shield_open, 1.0 if open else 0.0, dt / (0.12 if open else 0.1))
 	var target := _sim.pos
 	var to := target - pos
 	to.y = 0.0
@@ -210,30 +290,52 @@ func step(dt: float) -> void:
 			if (pos - (_sim.world.pipes[pipe]["mouth"] as Vector3)).dot(d) > 1.6:
 				_go(St.WALK)
 		St.WALK:
-			if arms() == 0 and legs() == 0:
+			if kind == "scout" and arms() == 0 and legs() == 0:
 				_die("scrap")
 				return
 			var steer := want + _sim.world.steer_round(pos, want, T.robot_radius, 3.5) + _crowd()
 			steer.y = 0.0
 			steer = steer.normalized() if steer.length() > 0.01 else want
-			_turn_to(steer, T.robot_turn * (0.6 if crawling() else 1.0), dt)
-			var facing := maxf(forward().dot(steer), 0.0)
-			var reach := T.robot_crawl_reach if crawling() else T.robot_reach
-			if dist > reach * 0.85:
-				_walk(forward(), _top_speed() * facing, dt)
-			if arms() > 0:
-				if dist < reach and forward().dot(want) > 0.6:
+			if kind == "carrier":
+				# it keeps its shield to her, holds its distance and shoots
+				_turn_to(steer if dist > T.carrier_hold else want, T.carrier_turn, dt)
+				if dist > T.carrier_hold:
+					_walk(forward(), T.carrier_speed * maxf(forward().dot(steer), 0.0), dt)
+				if dist < T.robot_reach and forward().dot(want) > 0.6:
 					_begin_windup(St.WINDUP)
-			elif crawling():
-				if dist < 1.5 and forward().dot(want) > 0.6:
-					_begin_windup(St.WINDUP)
-			elif dist < 8.0 and dist > 2.0 and forward().dot(want) > 0.9 and st_t > 0.8:
-				_begin_windup(St.RAM_WINDUP)
-			elif dist <= 2.0 and forward().dot(want) > 0.7 and st_t > 0.5:
-				_begin_windup(St.RAM_WINDUP)
+				elif dist < T.carrier_range and shot_cd <= 0.0 and forward().dot(want) > 0.9 and st_t > 0.6 \
+						and _sim._sees(gun_point(), _sim.pos + Vector3(0, 1.2, 0)):
+					_begin_windup(St.AIM)
+			else:
+				_turn_to(steer, T.robot_turn * (0.6 if crawling() else 1.0), dt)
+				var facing := maxf(forward().dot(steer), 0.0)
+				var reach := T.robot_crawl_reach if crawling() else T.robot_reach
+				if dist > reach * 0.85:
+					_walk(forward(), _top_speed() * facing, dt)
+				if arms() > 0:
+					if dist < reach and forward().dot(want) > 0.6:
+						_begin_windup(St.WINDUP)
+				elif crawling():
+					if dist < 1.5 and forward().dot(want) > 0.6:
+						_begin_windup(St.WINDUP)
+				elif dist < 8.0 and dist > 2.0 and forward().dot(want) > 0.9 and st_t > 0.8:
+					_begin_windup(St.RAM_WINDUP)
+				elif dist <= 2.0 and forward().dot(want) > 0.7 and st_t > 0.5:
+					_begin_windup(St.RAM_WINDUP)
+		St.AIM:
+			# planted: it cannot turn while it winds up, which is the moment to step round it
+			# it fixes on where she is a moment before it fires: keep moving and it misses
+			if st_t < T.carrier_windup - T.carrier_commit:
+				aim_at = _sim.pos + Vector3(0, 1.2, 0)
+			if st_t >= T.carrier_windup:
+				var from := gun_point()
+				_sim.fire_bolt(from, (aim_at - from).normalized(), id)
+				shot_cd = T.carrier_cooldown
+				_go(St.RECOVER)
+				st_t = T.robot_recover - T.carrier_recover
 		St.WINDUP:
 			_turn_to(want, T.robot_windup_turn, dt)
-			if arms() == 0 and not crawling():
+			if kind == "scout" and arms() == 0 and not crawling():
 				_go(St.WALK)
 			elif st_t >= (T.robot_windup if not crawling() else T.robot_windup * 0.85):
 				_slam(dist, want)
@@ -244,10 +346,7 @@ func step(dt: float) -> void:
 			if st_t >= T.robot_recover:
 				_go(St.WALK)
 		St.STAGGER:
-			if st_t >= T.robot_stagger:
-				_go(St.WALK)
-		St.DOWN:
-			if st_t >= T.robot_down:
+			if st_t >= (T.shield_stagger if kind == "carrier" else T.robot_stagger):
 				_go(St.WALK)
 		St.RAM_WINDUP:
 			_turn_to(want, T.robot_turn * 1.5, dt)
@@ -313,10 +412,7 @@ func _crowd() -> Vector3:
 
 func _begin_windup(next: St) -> void:
 	_go(next)
-	windup_offscreen = not _sim.on_screen(core_point())
-	_sim.emit({"t": "windup", "id": id, "pos": pos, "offscreen": windup_offscreen, "ram": next == St.RAM_WINDUP})
-	if windup_offscreen:
-		_sim.reflex()
+	_sim.emit({"t": "windup", "id": id, "pos": pos, "ram": next == St.RAM_WINDUP, "ranged": next == St.AIM})
 
 
 func _slam(dist: float, want: Vector3) -> void:
@@ -355,47 +451,58 @@ func _die(why: String) -> void:
 
 # --------------------------------------------------------------- being hit
 
-## A cannon shot lands on one of its parts. stage is 1, 2 or 3.
-func take_hit(part: String, stage: int, at: Vector3, dir: Vector3) -> void:
+## A rail shot enters one of its zones. Returns what came of it ("outcome")
+## and whether the shot goes on through ("soft").
+##
+##   scout body or head    disabled; the shot goes on
+##   scout limb            the limb is cut off; the shot goes on
+##   carrier shield        its attack is broken off, it staggers, one more
+##                         crack; the third breaks the shield. The shot stops.
+##   carrier actuator      the shield falls for good, it staggers. The shot stops.
+##   carrier core          disabled; the shot goes on
+##   carrier armour        nothing; the shot stops
+func take_shot(zone: String, at: Vector3, dir: Vector3) -> Dictionary:
 	if not alive:
-		return
+		return {"outcome": "none", "soft": true}
 	flash = 1.0
-	_sim.emit({"t": "robot_hit", "id": id, "part": part, "pos": at, "stage": stage, "dir": dir})
 	var flat := Vector3(dir.x, 0, dir.z).normalized()
-	if part == "head" or part == "core":
-		if stage >= 2:
-			push = flat * 3.0
-			_die("rail" if stage == 3 else "lance")
-			return
-		armor -= 1
-		if armor <= 0:
-			push = flat * 2.0
-			_die("pulse")
-			return
-	elif stage >= 2 and has.get(part, false):
-		has[part] = false
+	var outcome := "stop"
+	var soft := false
+	if zone == "shield":
+		fractures += 1
+		outcome = "fracture"
+		if fractures >= _sim.T.shield_hits:
+			shield = false
+			outcome = "shield_break"
+			_sim.shields_broken += 1
+		push = flat * 1.6
+		_go(St.STAGGER)
+	elif zone == "actuator":
+		shield = false
+		outcome = "actuator"
+		_sim.shields_broken += 1
+		push = flat * 1.2
+		_go(St.STAGGER)
+	elif zone == "core" or zone == "head":
+		outcome = "disable"
+		soft = true
+		push = flat * 3.0
+	elif zone == "armor":
+		outcome = "stop"
+	elif has.get(zone, false):
+		has[zone] = false
+		outcome = "limb"
+		soft = true
 		_sim.limbs_cut += 1
-		_sim.emit({"t": "limb", "id": id, "limb": part, "pos": at, "dir": dir})
-		if arms() == 0 and legs() == 0:
-			_die("scrap")
-			return
-	# every hit that does not kill it knocks it out of what it was doing
-	if st != St.DOWN:
-		push = flat * (1.6 if stage == 1 else 2.4)
+		push = flat * 2.4
 		if wait <= 0.0:
 			_go(St.STAGGER)
-			if stage >= 2:
-				st_t = -0.25
-			_sim.emit({"t": "robot_stagger", "id": id})
-
-
-## The steam of a perfect vent throws it down.
-func knock_down(from: Vector3) -> void:
-	if not alive:
-		return
-	var away := pos - from
-	away.y = 0.0
-	push = away.normalized() * 4.5
-	flash = 0.6
-	_go(St.DOWN)
-	_sim.emit({"t": "robot_down", "id": id, "pos": pos})
+	_sim.emit({"t": "robot_hit", "id": id, "kind": kind, "zone": zone, "pos": at, "dir": dir, "outcome": outcome,
+		"fractures": fractures})
+	if outcome == "disable":
+		_die("rail")
+	elif outcome == "limb":
+		_sim.emit({"t": "limb", "id": id, "limb": zone, "pos": at, "dir": dir})
+		if arms() == 0 and legs() == 0:
+			_die("scrap")
+	return {"outcome": outcome, "soft": soft}
