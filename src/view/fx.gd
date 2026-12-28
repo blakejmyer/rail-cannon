@@ -329,15 +329,16 @@ func hot_spot() -> Dictionary:
 	return best
 
 
-func beam(from: Vector3, to: Vector3, stage: int) -> void:
+## The line a rail shot leaves: thin, white-blue, and gone in a moment.
+func rail(from: Vector3, to: Vector3) -> void:
 	_beam.visible = true
-	_beam_power = [1.4, 1.7, 2.3][stage - 1]
-	_beam_fade = [9.0, 6.0, 4.0][stage - 1]
+	_beam_power = 2.4
+	_beam_fade = 6.5
 	_beam_mat.set_shader_parameter(&"from", from)
 	_beam_mat.set_shader_parameter(&"to", to)
-	_beam_mat.set_shader_parameter(&"width", [0.26, 0.42, 0.95][stage - 1])
-	_beam_mat.set_shader_parameter(&"core", [0.22, 0.26, 0.34][stage - 1])
-	_beam_mat.set_shader_parameter(&"color", CannonView.STAGE_COLORS[stage - 1].lerp(Color(1.0, 0.45, 0.1), 0.4 if stage == 3 else 0.0))
+	_beam_mat.set_shader_parameter(&"width", 0.3)
+	_beam_mat.set_shader_parameter(&"core", 0.2)
+	_beam_mat.set_shader_parameter(&"color", Color(0.7, 0.88, 1.0))
 
 
 ## A piece that has come off a robot: it tumbles, lands and stays.

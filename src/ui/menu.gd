@@ -15,11 +15,13 @@ signal cue(kind: String)
 enum Page { NONE, TITLE, PAUSE, TUNING, OPTIONS, PAD, CLEAR }
 
 const PAUSE_ITEMS := ["RESUME", "RESTART ROOM", "TUNING", "OPTIONS", "CONTROLLER"]
-const OPTION_ITEMS := ["AIM ASSIST", "INVERT LOOK UP / DOWN", "FPS AND CONTROLLER READOUT", "PICTURE"]
+const OPTION_ITEMS := ["AIM ASSISTANCE", "AIM BUTTON", "RELOAD WHEN EMPTY", "CAMERA KICK AND SHAKE", "INVERT LOOK UP / DOWN",
+	"FIRING DEBUG OVERLAY", "FPS AND CONTROLLER READOUT", "PICTURE"]
+const ASSIST_NAMES := ["MANUAL", "ASSISTED", "BODY LOCK"]
 const CONTROLS := [
-	["LEFT STICK", "DRIVE"], ["RIGHT STICK", "LOOK"], ["L2", "AIM"], ["R2", "HOLD TO CHARGE, LET GO TO FIRE"],
-	["X", "HOLD TO VENT, TAP R2 IN THE BAND"], ["A", "DASH (BURNS HEAT)"], ["B", "CANCEL A CHARGE"],
-	["R3", "TAP: SWAP SHOULDER   HOLD: ZOOM"], ["MENU", "PAUSE AND TUNING"],
+	["LEFT STICK", "MOVE"], ["RIGHT STICK", "LOOK"], ["L2", "HOLD TO READY THE CANNON"], ["R2", "PRESS TO FIRE ONE SHOT"],
+	["X", "RELOAD"], ["R1", "PRECISION, WHILE READY"], ["R3", "SWAP SHOULDER"],
+	["L3", "SPRINT"], ["MENU", "PAUSE AND TUNING"],
 ]
 
 var page := Page.NONE
@@ -78,7 +80,7 @@ func _process(dt: float) -> void:
 	var left: bool = pad.pressed["left"] or _key(KEY_LEFT) or (stick.x < 0.0 and _stick_was.x >= 0.0)
 	var right: bool = pad.pressed["right"] or _key(KEY_RIGHT) or (stick.x > 0.0 and _stick_was.x <= 0.0)
 	_stick_was = stick
-	var ok: bool = pad.pressed["dash"] or _key(KEY_ENTER) or _key(KEY_SPACE)
+	var ok: bool = pad.pressed["accept"] or _key(KEY_ENTER) or _key(KEY_SPACE)
 	var back: bool = pad.pressed["cancel"] or _key(KEY_ESCAPE) or _key(KEY_BACKSPACE)
 	var menu_btn: bool = pad.pressed["pause"]
 	# a held direction repeats on a slider
@@ -147,10 +149,14 @@ func _process(dt: float) -> void:
 				_leave(3)
 			elif ok or left or right:
 				match _sel:
-					0: G.settings["aim_assist"] = not G.settings["aim_assist"]
-					1: G.settings["invert_y"] = not G.settings["invert_y"]
-					2: G.settings["readout"] = not G.settings["readout"]
-					3:
+					0: G.settings["assist"] = posmod(int(G.settings["assist"]) + (-1 if left else 1), 3)
+					1: G.settings["aim_toggle"] = not G.settings["aim_toggle"]
+					2: G.settings["auto_reload"] = not G.settings["auto_reload"]
+					3: G.settings["still_camera"] = not G.settings["still_camera"]
+					4: G.settings["invert_y"] = not G.settings["invert_y"]
+					5: G.settings["overlay"] = not G.settings["overlay"]
+					6: G.settings["readout"] = not G.settings["readout"]
+					7:
 						G.settings["render_height"] = {448: 360, 360: 288}.get(lines_now, 448)
 						G.auto_lowered = false
 						G.lines_chosen = true
@@ -208,9 +214,15 @@ func _draw() -> void:
 			_shade(0.62)
 			_heading(s, "OPTIONS", "")
 			var lines := lines_now
-			var values := [_on_off(G.settings["aim_assist"]), _on_off(G.settings["invert_y"]), _on_off(G.settings["readout"]),
+			var values := [ASSIST_NAMES[int(G.settings["assist"])], "TOGGLE" if G.settings["aim_toggle"] else "HOLD",
+				_on_off(G.settings["auto_reload"]), "REDUCED" if G.settings["still_camera"] else "FULL", _on_off(G.settings["invert_y"]),
+				_on_off(G.settings["overlay"]), _on_off(G.settings["readout"]),
 				"%d LINES%s" % [lines, "  (LOWERED: SLOW FRAMES)" if G.auto_lowered else ""]]
-			_list(s, OPTION_ITEMS, values, mid.x, 270.0 * s)
+			_list(s, OPTION_ITEMS, values, mid.x, 196.0 * s, 54.0 * s)
+			var notes := ["MANUAL: NO HELP.  ASSISTED: ONE SMALL CORRECTION AS THE CANNON COMES UP.  BODY LOCK: FOLLOWS ONE ROBOT'S BODY.",
+				"HOLD L2 TO KEEP THE CANNON UP, OR PRESS ONCE TO RAISE AND AGAIN TO LOWER.", "", "", "", "", "", ""]
+			if notes[_sel] != "":
+				UI.text(self, Vector2(mid.x, bottom - 30.0 * s), notes[_sel], 15.0 * s, UI.BONE, HORIZONTAL_ALIGNMENT_CENTER)
 			_foot(s, bottom, "A  CHANGE      B  BACK")
 		Page.PAD:
 			_shade(0.62)
@@ -243,11 +255,13 @@ func _foot(s: float, bottom: float, words: String) -> void:
 	UI.text(self, Vector2(size.x * 0.5, bottom), words, 19.0 * s, UI.DIM, HORIZONTAL_ALIGNMENT_CENTER)
 
 
-func _list(s: float, items: Array, values: Array, cx: float, y0: float) -> void:
+func _list(s: float, items: Array, values: Array, cx: float, y0: float, pitch := 0.0) -> void:
 	var w := 620.0 * s if values.size() > 0 else 380.0 * s
+	if pitch <= 0.0:
+		pitch = 62.0 * s
 	for i in items.size():
-		var y := y0 + i * 62.0 * s
-		var r := Rect2(cx - w * 0.5, y - 36.0 * s, w, 52.0 * s)
+		var y := y0 + i * pitch
+		var r := Rect2(cx - w * 0.5, y - pitch * 0.58, w, pitch * 0.84)
 		var on := i == _sel
 		UI.chamfer(self, r, 10.0 * s, Color(UI.AMBER, 0.95) if on else Color(0.06, 0.05, 0.04, 0.78))
 		var col := UI.INK if on else UI.BONE
@@ -263,7 +277,7 @@ func _draw_title(s: float, mid: Vector2, bottom: float) -> void:
 	var a := clampf(_page_t / 0.6, 0.0, 1.0)
 	draw_rect(Rect2(0, 0, size.x, size.y), Color(0.02, 0.02, 0.02, 0.25))
 	UI.text_shadow(self, Vector2(mid.x, G.insets.y + 150.0 * s), "RAILCANNON", 110.0 * s, Color(UI.AMBER, a), HORIZONTAL_ALIGNMENT_CENTER)
-	UI.text_shadow(self, Vector2(mid.x, G.insets.y + 192.0 * s), "ONE ROOM.  ONE CANNON.  MIND THE HEAT.", 22.0 * s, Color(UI.BONE, a),
+	UI.text_shadow(self, Vector2(mid.x, G.insets.y + 192.0 * s), "ONE ROOM.  ONE CANNON.  ONE SHOT AT A TIME.", 22.0 * s, Color(UI.BONE, a),
 		HORIZONTAL_ALIGNMENT_CENTER)
 	var blink := 0.55 + 0.45 * sin(_t * 4.0)
 	if pad.connected() and not pad.needs_setup():
@@ -333,7 +347,7 @@ func _draw_clear(s: float, mid: Vector2, bottom: float) -> void:
 		["SHOTS FIRED", str(stats.get("shots", 0))],
 		["BEST MULTI-KILL", str(stats.get("multi", 0))],
 		["LIMBS CUT", str(stats.get("limbs", 0))],
-		["PERFECT VENTS", str(stats.get("vents", 0))],
+		["SHIELDS BROKEN", str(stats.get("shields", 0))],
 	]
 	var w := 460.0 * s
 	for i in rows.size():

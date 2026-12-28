@@ -5,31 +5,33 @@ extends Node3D
 ## browser plays these as plain samples with no effects.
 ##
 ## Two kinds: steady sounds whose loudness and pitch follow the rules every
-## frame (the charge whine, the vent, the alarm, the beam) and single sounds
-## set off by events (a shot, a footstep, a slam). Robots and impacts are
+## frame (the hall, her suit turning) and single sounds set off by events.
+## A shot is three of those: the crack as it leaves, the machine taking the
+## blow, and, late, the latch when the next round is ready. What the shot
+## strikes answers with its own sound: a bell for a shield, a crunch for
+## something it can break, a tick for armour, a dull knock for the room. Robots and impacts are
 ## played from where they are in the room, so a robot winding up behind her
 ## is heard behind her.
 ##
 ## Nothing is set to loop: a browser restarts a looping sample late enough to
 ## tick. The steady sounds are kept going in one of three ways (see KIND).
 
-const LOOPS := ["drone", "charge_lo", "charge_mid", "charge_hi", "vent", "alarm", "beam", "servo"]
+const LOOPS := ["drone", "servo"]
 const SHOTS := [
-	"clunk1", "clunk2", "clunk3", "fire1", "fire2", "fire3", "fizzle", "cancel", "tick", "warn", "vent_band", "vent_perfect",
-	"vent_miss", "vent_done", "overheat", "overheat_end", "impact", "steam", "step1", "step2", "dash", "dash_cough", "hurt",
-	"dead", "reflex", "swap", "robot_step", "robot_windup", "robot_slam", "robot_ram", "robot_hit", "robot_limb", "robot_dead",
-	"robot_down", "robot_stagger", "robot_spawn", "ui_move", "ui_ok", "ui_back", "wave", "clear", "start",
+	"rail_crack", "rail_thunk", "rail_slide", "rail_latch", "impact", "steam", "hit_shield", "shield_break", "hit_armor",
+	"blocked", "unavailable", "dry", "reload_open", "reload_out", "reload_in", "reload_done", "resupply",
+	"ready_up", "ready_down", "precision", "step1", "step2", "hurt", "dead", "swap",
+	"robot_step", "robot_windup", "robot_slam", "robot_ram", "robot_hit", "robot_limb", "robot_dead",
+	"robot_stagger", "robot_spawn", "carrier_charge", "bolt", "bolt_hit", "ui_move", "ui_ok", "ui_back", "wave", "clear", "start",
 ]
 ## How each steady sound is kept going.
 ##   grain: the file swells from nothing and back; a fresh copy starts every
 ##          half length, so one is always rising as the last one fades
 ##   long:  the file outlasts any use of it, and is simply played
 ##   beat:  the file is one bar of a rhythm, started again as each bar ends
-const KIND := {"drone": "grain", "vent": "grain", "servo": "grain", "charge_lo": "long", "charge_mid": "long", "charge_hi": "long",
-	"beam": "long", "alarm": "beat"}
+const KIND := {"drone": "grain", "servo": "grain"}
 ## How loud each is at full, as a fraction.
-const LOOP_GAIN := {"drone": 0.5, "charge_lo": 0.36, "charge_mid": 0.3, "charge_hi": 0.32, "vent": 0.55, "alarm": 0.36, "beam": 0.6,
-	"servo": 0.1}
+const LOOP_GAIN := {"drone": 0.5, "servo": 0.1}
 
 var _streams := {}
 var _loops := {}
@@ -42,8 +44,6 @@ var _world: Array[AudioStreamPlayer3D] = []
 var _flat_i := 0
 var _world_i := 0
 var _later: Array = []
-var _duck := 0.0
-var _tick_t := 0.0
 var _rng := RandomNumberGenerator.new()
 var _slow := 1.0
 var _awake := false
@@ -125,42 +125,77 @@ func _vary(amount := 0.06) -> float:
 
 func on_event(e: Dictionary, sim: Sim) -> void:
 	match e["t"]:
-		"stage":
-			one("clunk%d" % int(e["n"]), -3.0)
-		"cancel":
-			one("cancel", -4.0)
-		"fizzle":
-			one("fizzle", -4.0)
-		"overcharge_warn":
-			one("warn", -5.0)
-		"release":
-			# a breath of silence before the shot
-			_duck = sim.T.prefire + 0.02
-		"fire":
-			var s: int = e["stage"]
-			one("fire%d" % s, [-5.0, -2.0, 0.0][s - 1], _vary(0.03))
-		"impact":
-			if e["kind"] == "water":
-				at("steam", e["pos"], -2.0, _vary())
-			else:
-				at("impact", e["pos"], -2.0, _vary())
+		"shot":
+			one("rail_crack", 0.0, _vary(0.03))
+			one("rail_thunk", -3.0, _vary(0.03))
+			# the hatch starts back 220 ms into the cycle
+			_later.append([0.22 * sim.T.cycle / 0.85, "rail_slide", Vector3.INF, -9.0, 0.5 / maxf(0.54 * sim.T.cycle / 0.85, 0.1)])
+			for c: Dictionary in e["contacts"]:
+				if c["kind"] != "world":
+					continue
+				if c["surface"] == "water":
+					at("steam", c["pos"], -2.0, _vary())
+				else:
+					at("impact", c["pos"], -1.0, _vary())
+		"latch":
+			one("rail_latch", -5.0)
+		"blocked":
+			one("blocked", -6.0)
+		"unavailable":
+			one("unavailable", -10.0)
+		"dry", "empty":
+			one("dry", -6.0)
+		"ready_up":
+			one("ready_up", -9.0)
+		"ready_down":
+			one("ready_down", -11.0)
+		"precision":
+			one("precision", -8.0, 1.0 if e["on"] else 0.8)
+		"reload_start":
+			one("reload_open", -5.0)
+			_later.append([float(e["len"]) * 0.26, "reload_out", Vector3.INF, -6.0, 1.0])
+		"reload_transfer":
+			one("reload_in", -3.0)
+		"reload_done":
+			one("reload_done", -5.0)
+		"reload_cancel":
+			# whatever was about to sound for this reload is dropped
+			var keep: Array = []
+			for q: Array in _later:
+				if not (q[1] as String).begins_with("reload"):
+					keep.append(q)
+			_later = keep
+			one("unavailable", -8.0)
+		"resupply":
+			one("resupply", -5.0)
 		"robot_hit":
-			at("robot_hit", e["pos"], -2.0, _vary())
+			match e["outcome"]:
+				"fracture":
+					at("hit_shield", e["pos"], 0.0, _vary(0.03))
+				"shield_break":
+					at("shield_break", e["pos"], 0.0)
+				"actuator":
+					at("robot_limb", e["pos"], 0.0, 1.15)
+					at("shield_break", e["pos"], -4.0, 1.2)
+				"stop":
+					at("hit_armor", e["pos"], -1.0, _vary())
+				_:
+					at("robot_hit", e["pos"], -1.0, _vary())
 		"limb":
 			at("robot_limb", e["pos"], 0.0, _vary(0.04))
-		"robot_stagger":
-			var r := sim.robot_by_id(e["id"])
-			if r != null:
-				at("robot_stagger", r.pos + Vector3(0, 1.5, 0), -2.0)
-		"robot_down":
-			at("robot_down", e["pos"], 0.0)
 		"robot_dead":
 			at("robot_dead", (e["pos"] as Vector3) + Vector3(0, 1.2, 0), 0.0, _vary(0.04))
 		"robot_step":
 			at("robot_step", e["pos"], -4.0, _vary(0.08))
 		"windup":
-			# louder when she cannot see it: this sound is the warning
-			at("robot_windup", (e["pos"] as Vector3) + Vector3(0, 1.8, 0), 0.0 if e["offscreen"] else -3.0, 1.25 if e["ram"] else 1.0)
+			if e["ranged"]:
+				at("carrier_charge", (e["pos"] as Vector3) + Vector3(0, 1.6, 0), 0.0, 1.4 / maxf(sim.T.carrier_windup, 0.2))
+			else:
+				at("robot_windup", (e["pos"] as Vector3) + Vector3(0, 1.8, 0), -1.0, 1.25 if e["ram"] else 1.0)
+		"bolt":
+			at("bolt", e["from"], 0.0, _vary(0.04))
+		"bolt_hit":
+			at("bolt_hit", e["pos"], -2.0, _vary())
 		"ram":
 			at("robot_ram", e["pos"], -1.0)
 		"slam":
@@ -168,7 +203,7 @@ func on_event(e: Dictionary, sim: Sim) -> void:
 		"spawn":
 			var r2 := sim.robot_by_id(e["id"])
 			var mouth: Vector3 = sim.world.pipes[e["pipe"]]["mouth"]
-			_later.append([r2.wait if r2 != null else 0.0, "robot_spawn", mouth + Vector3(0, 2.0, 0), 0.0, _vary(0.1)])
+			_later.append([r2.wait if r2 != null else 0.0, "robot_spawn", mouth + Vector3(0, 2.0, 0), 0.0, _vary(0.1) * (0.85 if e["kind"] == "carrier" else 1.0)])
 		"wave":
 			one("wave", -5.0)
 		"clear":
@@ -177,28 +212,10 @@ func on_event(e: Dictionary, sim: Sim) -> void:
 			one("hurt", 0.0, _vary(0.04))
 		"dead":
 			one("dead", -2.0)
-		"reflex":
-			one("reflex", -3.0)
-		"dash":
-			one("dash", -2.0, _vary(0.04))
-		"dash_cough":
-			one("dash_cough", -5.0)
 		"step":
 			one("step1" if e["foot"] == 1 else "step2", -6.0 if e["heavy"] else -10.0, _vary(0.07))
 		"swap":
 			one("swap", -8.0)
-		"vent_band":
-			one("vent_band", -3.0)
-		"vent_perfect":
-			one("vent_perfect", 0.0)
-		"vent_miss":
-			one("vent_miss", -4.0)
-		"vent_done":
-			one("vent_done", -6.0)
-		"overheat":
-			one("overheat", 0.0)
-		"overheat_end":
-			one("overheat_end", -5.0)
 
 
 ## The menu's own small sounds.
@@ -272,43 +289,18 @@ func frame(sim: Sim, dt: float, live: bool, paused: bool) -> void:
 		if not G.started():
 			return
 		_awake = true
-	_slow = lerpf(0.78, 1.0, clampf((sim.time_scale - 0.35) / 0.65, 0.0, 1.0)) if live else 1.0
 	_loop("drone", 0.45 if paused else 1.0, 1.0, dt, 2.0)
 	var i := 0
 	while i < _later.size():
 		var q: Array = _later[i]
-		q[0] -= dt * (sim.time_scale if live else 0.0)
+		q[0] -= dt if live else 0.0
 		if q[0] <= 0.0:
-			at(q[1], q[2], q[3], q[4])
+			if q[2] == Vector3.INF:
+				one(q[1], q[3], q[4])
+			else:
+				at(q[1], q[2], q[3], q[4])
 			_later.remove_at(i)
 		else:
 			i += 1
-	_duck = maxf(_duck - dt, 0.0)
-	var charging := live and sim.cstate == Sim.Cannon.CHARGING and _duck <= 0.0
-	var quick := 60.0 if _duck > 0.0 or not live else 14.0
-	if charging:
-		var k := sim.charge_frac()
-		var over := clampf(sim.over_t / sim.T.overcharge_hold, 0.0, 1.0) if sim.stage >= 3 else 0.0
-		_loop("charge_lo", 0.45 + 0.55 * k, (0.8 + 0.55 * k + 0.15 * over) * _slow, dt)
-		_loop("charge_mid", clampf(k * 2.6 - 0.15, 0.0, 1.0), (0.78 + 0.62 * k + 0.2 * over) * _slow, dt)
-		_loop("charge_hi", (0.25 if sim.stage == 2 else 0.0) + (1.0 if sim.stage >= 3 else 0.0), (0.9 + 0.25 * k + 0.35 * over) * _slow, dt)
-	else:
-		_loop("charge_lo", 0.0, 0.8, dt, quick)
-		_loop("charge_mid", 0.0, 0.8, dt, quick)
-		_loop("charge_hi", 0.0, 0.9, dt, quick)
-	var venting := live and sim.cstate == Sim.Cannon.VENTING and sim.vent_t >= sim.T.vent_plant
-	_loop("vent", (1.0 if venting else 0.0), (1.12 if venting and sim.vent_in_band else (0.82 if sim.vent_slow else 1.0)) * _slow, dt, 18.0)
-	_loop("alarm", 1.0 if live and sim.cstate == Sim.Cannon.OVERHEAT else 0.0, 1.0, dt, 30.0)
-	var beaming := live and sim.cstate == Sim.Cannon.BEAM and sim.beam_stage >= 2
-	_loop("beam", 1.0 if beaming else 0.0, (1.25 if sim.beam_stage == 2 else 0.8) * _slow, dt, 40.0)
 	var turn := clampf(absf(sim.turning) / deg_to_rad(sim.T.hull_turn), 0.0, 1.0) if live and sim.phase != Sim.Phase.DEAD else 0.0
 	_loop("servo", turn, 0.85 + 0.3 * turn, dt, 10.0)
-	# hot metal ticks as it cools, faster the hotter it is
-	if live and sim.heat > 6.0 and sim.cstate == Sim.Cannon.IDLE and sim.since_shot > sim.T.cool_delay:
-		_tick_t -= dt
-		if _tick_t <= 0.0:
-			var h := sim.heat_frac()
-			one("tick", -16.0 + 8.0 * h, _rng.randf_range(0.8, 1.35))
-			_tick_t = _rng.randf_range(0.07, 0.42) / (0.35 + h)
-	else:
-		_tick_t = 0.25

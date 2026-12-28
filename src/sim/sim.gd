@@ -1209,5 +1209,5 @@ func _spawn_wave(n: int) -> void:
 	# each wave starts with the spare rounds topped up
 	if reserve < T.reserve:
 		reserve = T.reserve
-		emit({"t": "resupply", "rounds": T.reserve})
+		emit({"t": "restock", "rounds": T.reserve})
 	emit({"t": "wave", "n": n, "count": kinds.length()})

@@ -100,7 +100,10 @@ func _process(dt: float) -> void:
 	if pad.connected():
 		_had_pad = true
 	menu.lines_now = view.render_height
-	sim.aim_assist_on = G.settings["aim_assist"]
+	sim.assist_profile = int(G.settings["assist"]) as Sim.Assist
+	sim.aim_toggle = G.settings["aim_toggle"]
+	sim.auto_reload = G.settings["auto_reload"]
+	sim.still_camera = G.settings["still_camera"]
 	sim.invert_y = G.settings["invert_y"]
 	if pad.needs_setup() and not setup.visible and mode != Mode.BOOT:
 		_setup_from_play = mode == Mode.PLAY
@@ -186,7 +189,7 @@ func _play(dt: float) -> void:
 		mode = Mode.CLEAR
 		hud.want_show = false
 		menu.stats = {"time": sim.fight_time, "shots": sim.shots, "multi": sim.best_multi, "limbs": sim.limbs_cut,
-			"vents": sim.perfect_vents}
+			"shields": sim.shields_broken}
 		menu.open(Menu.Page.CLEAR)
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -204,6 +207,8 @@ func _run(dt: float, c: Controls) -> void:
 
 
 func _pause(why: String) -> void:
+	# a press waiting to fire is forgotten, and the trigger must be let go first
+	sim.clear_input()
 	mode = Mode.PAUSE
 	menu.reason = why
 	menu.open(Menu.Page.PAUSE)
@@ -277,8 +282,9 @@ func _tell_page(dt: float) -> void:
 	var live := sim.live_robots()
 	G.js("window.rc && (window.rc.state = %s)" % JSON.stringify({
 		"mode": Mode.keys()[mode], "page": Menu.Page.keys()[menu.page], "phase": Sim.Phase.keys()[sim.phase],
-		"cannon": Sim.Cannon.keys()[sim.cstate], "stage": sim.stage, "heat": snappedf(sim.heat, 0.1), "hp": snappedf(sim.hp, 0.1),
+		"cannon": Sim.Weapon.keys()[sim.wstate], "view": Sim.View.keys()[sim.view], "mag": sim.mag, "reserve": sim.reserve,
+		"hp": snappedf(sim.hp, 0.1), "lane": sim.lane, "reject": sim.reject,
 		"wave": sim.wave, "robots": live, "kills": sim.kills, "shots": sim.shots, "fps": int(round(_fps)),
 		"draws": st["draws"], "tris": st["tris"], "lines": view.render_height, "pad": G.pad.name, "frames": _frames,
-		"limbs": sim.limbs_cut, "vents": sim.perfect_vents, "time": snappedf(sim.time, 0.01), "started": G.started(),
+		"limbs": sim.limbs_cut, "shields": sim.shields_broken, "time": snappedf(sim.time, 0.01), "started": G.started(),
 	}))

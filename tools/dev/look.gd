@@ -56,11 +56,16 @@ func _make_astro() -> void:
 		sim.hull_yaw = deg_to_rad(float(G.arg("yaw")))
 		sim.turret_yaw = sim.hull_yaw
 		sim.cam_yaw = sim.hull_yaw + deg_to_rad(float(G.arg("camyaw")) if G.arg("camyaw") != "" else 0.0)
-	if G.arg("heat") != "":
-		sim.heat = float(G.arg("heat"))
+	sim.phase = Sim.Phase.FIGHT
+	sim.need_release = false
+	sim.assist_profile = Sim.Assist.MANUAL
+	if G.arg("pitch") != "":
+		sim.cam_pitch = deg_to_rad(float(G.arg("pitch")))
 	ctl.aim = G.arg("aim") != ""
-	ctl.trigger = 1.0 if G.arg("trig") != "" else 0.0
-	ctl.vent = G.arg("vent") != ""
+	# trig=30 presses the trigger on that frame; reload=30 asks for a reload then
+	var trig_at := int(G.arg("trig")) if G.arg("trig") != "" else -1
+	var reload_at := int(G.arg("reload")) if G.arg("reload") != "" else -1
+	ctl.sprint_hold = G.arg("sprint") != ""
 	if G.arg("move") != "":
 		var m := G.arg("move").split(",")
 		ctl.move = Vector2(float(m[0]), float(m[1]))
@@ -68,7 +73,12 @@ func _make_astro() -> void:
 	add_child(astro)
 	print("astro tris ", astro.tris, " cannon ", astro.cannon.tris, " step ", astro.step_length)
 	_parts.append(func(dt: float) -> void:
+		ctl.trigger = 1.0 if _frames == trig_at else 0.0
+		ctl.reload = _frames == reload_at
 		sim.advance(dt, ctl)
+		for e in sim.events:
+			if e["t"] == "latch":
+				astro.cannon.latch()
 		sim.events.clear()
 		astro.sync(sim, dt)
 		if G.arg("rel") != "":
@@ -88,14 +98,18 @@ func _make_robot() -> void:
 	if sim == null:
 		sim = Sim.new(G.tuning, 1)
 		sim.waves_on = false
-	var r := RobotSim.new(sim, 1, 0, 0.0)
+	var kind := "carrier" if G.arg("carrier") != "" else "scout"
+	var r := RobotSim.new(sim, 1, 0, 0.0, kind)
+	r.fractures = int(G.arg("cracks")) if G.arg("cracks") != "" else 0
+	r.shield_open = float(G.arg("open")) if G.arg("open") != "" else 0.0
 	r.pos = _v3(G.arg("rpos"), Vector3(-4, 0, 6))
 	r.yaw = deg_to_rad(float(G.arg("ryaw")) if G.arg("ryaw") != "" else 0.0)
 	var states := {"walk": RobotSim.St.WALK, "windup": RobotSim.St.WINDUP, "slam": RobotSim.St.SLAM, "stagger": RobotSim.St.STAGGER,
-		"down": RobotSim.St.DOWN, "ram": RobotSim.St.RAM, "ramwind": RobotSim.St.RAM_WINDUP, "dead": RobotSim.St.DEAD}
+		"aim": RobotSim.St.AIM, "ram": RobotSim.St.RAM, "ramwind": RobotSim.St.RAM_WINDUP, "dead": RobotSim.St.DEAD}
 	var st: String = G.arg("rst") if G.arg("rst") != "" else "walk"
-	var view := RobotView.new(1)
+	var view := RobotView.new(1, kind)
 	add_child(view)
+	view.crack(r.fractures)
 	print("robot tris ", view.tris)
 	for limb in G.arg("cut").split("+", false):
 		r.has[limb] = false

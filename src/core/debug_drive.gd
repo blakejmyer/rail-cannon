@@ -7,10 +7,12 @@ extends RefCounted
 ##   nowaves     no robots come out of the pipes
 ##   still       robots do not walk
 ##   dummy=7     put one robot 7 m in front of her (dummy=7,2 for two; cut=arm_l+leg_r to remove limbs)
-##   heat=80     start with the cannon this hot
+##   mag=1,0     start with this many rounds loaded and spare
+##   carrier     the dummies are shield carriers
+##   calm        the dummies stand still and do nothing
 ##   set=vent_rate:6,walk_speed:3     tuning values for this visit only (not saved)
 ##   play=30-150:trig,0-999:aim     hold controls between frames of the fight
-##               (trig aim vent zoom dash cancel swap fwd back left right lookl lookr lookup lookdown)
+##               (trig aim reload precision sprint swap fwd back left right lookl lookr lookup lookdown)
 ##   shot=/tmp/a.png frames=200     desktop only: save a picture at that frame and quit
 ##   lines=448   keep the picture at this many lines
 
@@ -40,7 +42,7 @@ func _init(main: Node) -> void:
 		var span := bits[0].split("-")
 		if bits.size() == 2 and span.size() == 2:
 			_plan.append([int(span[0]), int(span[1]), bits[1]])
-	_on = skip_title or _god or _dummy != "" or not _plan.is_empty() or G.arg("nowaves") != "" or G.arg("heat") != "" \
+	_on = skip_title or _god or _dummy != "" or not _plan.is_empty() or G.arg("nowaves") != "" or G.arg("mag") != "" \
 		or G.arg("still") != "" or G.arg("set") != ""
 	if _shot != "":
 		RenderingServer.render_loop_enabled = false
@@ -58,8 +60,13 @@ func on_begin() -> void:
 		sim.T.robot_speed = 0.0
 		sim.T.robot_crawl = 0.0
 		sim.T.robot_drag = 0.0
-	if G.arg("heat") != "":
-		sim.heat = float(G.arg("heat"))
+	if G.arg("mag") != "":
+		var m := G.arg("mag").split(",")
+		sim.mag = int(m[0])
+		if m.size() > 1:
+			sim.reserve = int(m[1])
+		if sim.mag == 0:
+			sim.wstate = Sim.Weapon.EMPTY
 	for pair in G.arg("set").split(",", false):
 		var kv := pair.split(":")
 		if kv.size() == 2:
@@ -69,13 +76,14 @@ func on_begin() -> void:
 		sim.phase = Sim.Phase.FIGHT
 		var dists := _dummy.split(",")
 		for i in dists.size():
-			var r := RobotSim.new(sim, sim.next_id, 0, 0.0)
+			var r := RobotSim.new(sim, sim.next_id, 0, 0.0, "carrier" if G.arg("carrier") != "" else "scout")
 			sim.next_id += 1
 			var side := (i - (dists.size() - 1) * 0.5) * 2.6
 			r.pos = sim.pos + Sim.dir_of(sim.hull_yaw) * float(dists[i]) + Sim.right_of(sim.hull_yaw) * side
 			r.pos.y = 0.0
 			r.yaw = sim.hull_yaw + PI
 			r.st = RobotSim.St.WALK
+			r.frozen = G.arg("calm") != ""
 			for limb in G.arg("cut").split("+", false):
 				r.has[limb] = false
 			sim.robots.append(r)
@@ -96,10 +104,9 @@ func drive(c: Controls) -> void:
 		match p[2]:
 			"trig": c.trigger = 1.0
 			"aim": c.aim = true
-			"vent": c.vent = true
-			"zoom": c.zoom = true
-			"dash": c.dash = first
-			"cancel": c.cancel = first
+			"reload": c.reload = first
+			"precision": c.precision = first
+			"sprint": c.sprint = first
 			"swap": c.swap = first
 			"fwd": c.move.y = 1.0
 			"back": c.move.y = -1.0
@@ -124,7 +131,7 @@ func frame() -> void:
 		else:
 			_main.mode = _main.Mode.CLEAR
 			_main.hud.want_show = false
-			_main.menu.stats = {"time": 83.4, "shots": 14, "multi": 2, "limbs": 3, "vents": 4}
+			_main.menu.stats = {"time": 83.4, "shots": 14, "multi": 2, "limbs": 3, "shields": 2}
 		_main.menu.open(page)
 		_main.menu._sel = int(G.arg("sel")) if G.arg("sel") != "" else 0
 	if _frame >= _shot_frame - 5:

@@ -9,6 +9,10 @@ extends Node
 ## limb coming off) arrive as events and are turned into sparks, steam, shake
 ## and flashes here.
 
+const RAIL := Color(0.75, 0.9, 1.0)
+const SHIELD := Color(0.55, 0.85, 1.0)
+const BOLT := Color(1.0, 0.25, 0.12)
+
 var vp: SubViewport
 var camera: Camera3D
 var room: RoomView
@@ -29,19 +33,17 @@ var _last_part := {}
 var _limb_mesh := {}
 var _scrap: Lit
 var _trauma := 0.0
-var _kick := 0.0
 var _dip := 0.0
 var _flash := 0.0
 var _hurt := 0.0
 var _muzzle := 0.0
-var _muzzle_col := Color.WHITE
 var _blast := 0.0
 var _blast_pos := Vector3.ZERO
 var _blast_col := Color.WHITE
 var _beam_light := 0.0
-var _beam_stage := 1
-var _keep := 0.0
-var _dim := 0.0
+var _beam_from := Vector3.ZERO
+var _beam_to := Vector3.ZERO
+var _shield_mesh: ArrayMesh
 var _t := 0.0
 var _smoke_acc := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -81,6 +83,11 @@ func setup(sim: Sim) -> void:
 		k.shade = 0.4
 		RobotView.build_limb(k, limb, false)
 		_limb_mesh[limb] = k.build()
+	var ks := MeshKit.new()
+	ks.uv_scale = 0.9
+	ks.shade = 0.4
+	RobotView.build_shield(ks, false)
+	_shield_mesh = ks.build()
 	# the frame-blend buffer: only blends while the rail is charging or firing
 	_trail_vp = SubViewport.new()
 	_trail_vp.disable_3d = true
@@ -174,7 +181,9 @@ func warm_up(sim: Sim) -> void:
 	fx.ripple(floor_p, 1.0, 0.4, 0.5)
 	fx.splash(floor_p, 1.0)
 	fx.scar(Vector3(p.x, 0.5, -World.HALF_Z + 0.02), Vector3(0, 0, 1), 0.4)
-	fx.beam(p, p + Sim.dir_of(sim.cam_yaw) * 12.0, 3)
+	fx.rail(p, p + Sim.dir_of(sim.cam_yaw) * 12.0)
+	fx.glow(p, 0.3, Color(1, 1, 1, 0.5), Fx.FRAME_RING)
+	fx.glow(p, 0.3, Color(1, 1, 1, 0.5), Fx.FRAME_ARC)
 	fx.debris(_limb_mesh["arm_l"], _scrap, Transform3D(Basis.IDENTITY, p), Vector3.UP, 0.2)
 	if _warm == null:
 		_warm = RobotView.new(0)
@@ -196,102 +205,51 @@ func shake(amount: float, at := Vector3.INF, reach := 14.0) -> void:
 # ------------------------------------------------------------------ events
 
 func on_event(e: Dictionary, sim: Sim) -> void:
-	var T := sim.T
 	match e["t"]:
-		"stage":
-			fx.sparks(astro.cannon.muzzle_world(), sim.cannon_dir(), 4 + int(e["n"]) * 3, CannonView.STAGE_COLORS[int(e["n"]) - 1], 3.0, 1.0, 0.3)
-			shake(0.06 * int(e["n"]))
-		"fizzle":
-			fx.puff(astro.cannon.muzzle_world(), sim.cannon_dir() * 0.6, 0.08, 0.3, 0.5, Color(0.6, 0.55, 0.5, 0.35), Fx.FRAME_STEAM)
-		"cancel":
-			for i in 2:
-				fx.puff(astro.cannon.vent_world(i), Vector3.UP * 1.2, 0.1, 0.5, 0.8, Color(0.75, 0.75, 0.75, 0.45), Fx.FRAME_STEAM)
-		"release":
-			_dim = 1.0
-		"fire":
-			var s: int = e["stage"]
-			var col := CannonView.STAGE_COLORS[s - 1]
-			astro.fire(s)
-			_flash = [0.3, 0.5, 0.75][s - 1]
-			_kick = [1.5, 3.5, 5.0][s - 1]
-			_muzzle = 1.0
-			_muzzle_col = col
-			_beam_stage = s
-			_beam_light = 1.0
-			_dim = 0.0
-			shake([0.22, 0.45, 0.7][s - 1])
+		"shot":
 			var from: Vector3 = e["from"]
 			var dir: Vector3 = e["dir"]
-			fx.flash(from + dir * 0.15, [0.5, 0.85, 1.4][s - 1], Color(col, 1.0), 0.1)
-			fx.sparks(from, dir, 4 + s * 4, col, 9.0, 0.5, 0.35)
-			fx.beam(sim.beam_from, sim.beam_to, s)
-			if s >= 2:
-				fx.ripple(Vector3(from.x, 0, from.z), 2.0 + s, 0.9, 0.45)
-			fx.puff(from, dir * 1.5 + Vector3.UP * 0.5, 0.15, 0.6, 0.7, Color(0.5, 0.48, 0.45, 0.3), Fx.FRAME_STEAM)
-		"impact", "scorch":
-			var first: bool = e["t"] == "impact"
-			var pos: Vector3 = e["pos"]
-			var n: Vector3 = e["normal"]
-			var st: int = e["stage"]
-			if e["kind"] == "water":
-				fx.puff(pos + Vector3(0, 0.1, 0), Vector3(_rng.randf_range(-0.5, 0.5), 2.2, _rng.randf_range(-0.5, 0.5)), 0.25, 1.1,
-					1.3, Color(0.8, 0.8, 0.78, 0.5), Fx.FRAME_STEAM)
-				if first or _rng.randf() < 0.25:
-					fx.ripple(pos, 1.2 + st * 0.5, 1.0, 0.5)
-			else:
-				fx.scar(pos, n, [0.3, 0.5, 0.8][st - 1])
-				fx.sparks(pos, n, (6 + st * 6) if first else 1, CannonView.STAGE_COLORS[st - 1], 7.0, 0.9, 0.6)
-			if first:
-				fx.flash(pos + n * 0.1, 0.35 + st * 0.3, Color(CannonView.STAGE_COLORS[st - 1], 0.9), 0.14, Fx.FRAME_GLOW)
+			var to: Vector3 = e["to"]
+			_flash = 0.0 if sim.still_camera else 0.32
+			_muzzle = 1.0
+			_beam_light = 1.0
+			_beam_from = from
+			_beam_to = to
+			if not sim.still_camera:
+				shake(0.32)
+			fx.flash(from + dir * 0.12, 0.8, Color(RAIL, 1.0), 0.09)
+			fx.sparks(from, dir, 10, RAIL, 11.0, 0.35, 0.3)
+			fx.rail(from, to)
+			fx.ripple(Vector3(from.x, 0, from.z), 3.0, 0.8, 0.4)
+			fx.puff(from, dir * 1.2 + Vector3.UP * 0.4, 0.1, 0.45, 0.6, Color(0.6, 0.62, 0.65, 0.3), Fx.FRAME_STEAM)
+			for c: Dictionary in e["contacts"]:
+				if c["kind"] == "world":
+					_scenery_hit(c["pos"], c["normal"], c["surface"])
+		"latch":
+			astro.cannon.latch()
+		"reload_transfer":
+			fx.puff(astro.cannon.socket_world("rail"), Vector3.UP * 0.5, 0.05, 0.25, 0.5, Color(0.7, 0.72, 0.75, 0.3), Fx.FRAME_STEAM)
 		"robot_hit":
-			var p2: Vector3 = e["pos"]
-			var d2: Vector3 = e["dir"]
-			_last_part[e["id"]] = e["part"]
-			fx.sparks(p2, -d2, 8 + int(e["stage"]) * 6, Color(1.0, 0.75, 0.35, 1.0), 7.0, 1.0, 0.6)
-			fx.flash(p2, 0.3 + int(e["stage"]) * 0.25, Color(1.0, 0.8, 0.5, 0.9), 0.12)
-			shake(0.1 * int(e["stage"]))
+			_robot_hit(e)
 		"limb":
 			_cut_limb(e)
 		"robot_dead":
 			_robot_dead(e)
-		"robot_down":
-			fx.splash(e["pos"], 2.0)
-		"vent_perfect":
-			var c: Vector3 = e["pos"]
-			for i in 30:
-				var a := TAU * i / 30.0
-				var out := Vector3(cos(a), 0, sin(a))
-				fx.puff(c + out * 0.5 + Vector3(0, 0.5, 0), out * 6.5 + Vector3(0, 0.6, 0), 0.4, 1.3, 0.9, Color(0.85, 0.95, 1.0, 0.6),
-					Fx.FRAME_STEAM, 2.2)
-			fx.ripple(c, T.blast_radius + 1.5, 0.8, 0.9)
-			fx.ripple(c, T.blast_radius * 0.6, 0.5, 0.7)
-			_blast = 1.0
-			_blast_pos = c + Vector3(0, 1.0, 0)
-			_blast_col = Color(0.7, 0.9, 1.0)
-			shake(0.35)
-		"vent_miss":
-			for i in 2:
-				fx.puff(astro.cannon.vent_world(i), Vector3.UP * 0.8, 0.1, 0.5, 0.7, Color(0.15, 0.14, 0.13, 0.6))
-		"overheat":
-			for i in 2:
-				fx.sparks(astro.cannon.vent_world(i), Vector3.UP, 12, Color(1.0, 0.5, 0.15, 1.0), 4.0, 1.0, 0.6)
-			shake(0.3)
-		"dash":
-			var back: Vector3 = -(e["dir"] as Vector3)
-			var tp := astro.thruster_world()
-			fx.flash(tp, 0.5, Color(0.7, 0.85, 1.0, 1.0), 0.18)
-			for i in 8:
-				fx.puff(tp + back * i * 0.08, back * (2.0 + i * 0.4) + Vector3(0, 0.3, 0), 0.15, 0.75, 0.7, Color(0.85, 0.88, 0.9, 0.5),
-					Fx.FRAME_STEAM, 2.0)
-			fx.splash(e["pos"], 1.4)
-			shake(0.15)
-		"dash_cough":
-			fx.puff(astro.thruster_world(), Vector3(0, 0.5, 0), 0.08, 0.35, 0.6, Color(0.12, 0.11, 0.1, 0.6))
+		"bolt":
+			var bf: Vector3 = e["from"]
+			fx.flash(bf, 0.7, Color(BOLT, 1.0), 0.12)
+			fx.sparks(bf, e["dir"], 8, BOLT, 6.0, 0.6, 0.3)
+		"bolt_hit":
+			var bp: Vector3 = e["pos"]
+			fx.flash(bp, 0.6, Color(BOLT, 0.9), 0.14)
+			fx.sparks(bp, e["normal"], 10, BOLT, 5.0, 0.9, 0.45)
+			if e["kind"] != "player":
+				fx.scar(bp, e["normal"], 0.25)
 		"step":
 			fx.ripple(e["pos"], 0.75 if e["heavy"] else 0.5, 1.2, 0.42)
 			if e["heavy"]:
 				fx.splash(e["pos"], 0.45)
-			_dip = 0.045 if e["heavy"] else 0.028
+			_dip = 0.0 if sim.still_camera else (0.045 if e["heavy"] else 0.028)
 		"robot_step":
 			fx.ripple(e["pos"], 1.3, 1.5, 0.5)
 			fx.splash(e["pos"], 0.7)
@@ -310,6 +268,72 @@ func on_event(e: Dictionary, sim: Sim) -> void:
 		"dead":
 			shake(1.0)
 			fx.splash(sim.pos, 2.0)
+
+
+## Where a shot stops on the room itself: a dull knock, dust and a scar.
+func _scenery_hit(pos: Vector3, n: Vector3, surface: String) -> void:
+	if surface == "water":
+		fx.puff(pos + Vector3(0, 0.1, 0), Vector3(0, 2.6, 0), 0.25, 1.2, 1.2, Color(0.8, 0.8, 0.78, 0.5), Fx.FRAME_STEAM)
+		fx.ripple(pos, 2.2, 1.0, 0.6)
+		fx.splash(pos, 1.2)
+		return
+	fx.scar(pos, n, 0.55)
+	fx.sparks(pos, n, 12, Color(1.0, 0.6, 0.25, 1.0), 6.0, 0.9, 0.5)
+	fx.flash(pos + n * 0.1, 0.5, Color(1.0, 0.7, 0.4, 0.8), 0.1, Fx.FRAME_GLOW)
+	for i in 3:
+		fx.puff(pos + n * 0.1, n * 1.2 + fx.rand_dir() * 0.6, 0.15, 0.7, 0.9, Color(0.35, 0.33, 0.3, 0.45))
+
+
+## A rail shot on a robot. Each outcome looks different: a shield rings and
+## throws the shot off, the joint behind it arcs, bare machinery bursts.
+func _robot_hit(e: Dictionary) -> void:
+	var p: Vector3 = e["pos"]
+	var d: Vector3 = e["dir"]
+	_last_part[e["id"]] = e["zone"]
+	var entry: Array = _robots.get(e["id"], [])
+	var view: RobotView = entry[0] if not entry.is_empty() else null
+	match e["outcome"]:
+		"fracture", "shield_break":
+			var broke: bool = e["outcome"] == "shield_break"
+			fx.flash(p - d * 0.1, 1.5 if broke else 1.0, Color(SHIELD, 1.0), 0.16)
+			fx.glow(p - d * 0.1, 0.9, Color(SHIELD, 0.9), Fx.FRAME_RING)
+			fx.sparks(p, -d, 26 if broke else 16, SHIELD, 9.0, 1.0, 0.5)
+			_blast = 0.8
+			_blast_pos = p - d * 0.3
+			_blast_col = SHIELD
+			shake(0.3, p, 30.0)
+			if view != null:
+				view.crack(int(e["fractures"]))
+				if broke:
+					_drop_shield(view, d)
+		"actuator":
+			fx.flash(p, 1.1, Color(1.0, 0.85, 0.5, 1.0), 0.16)
+			fx.sparks(p, -d + Vector3.UP, 30, Color(1.0, 0.75, 0.3, 1.0), 8.0, 1.0, 0.8)
+			for i in 4:
+				fx.glow(p + fx.rand_dir() * 0.25, 0.3, Color(0.7, 0.9, 1.0, 0.9), Fx.FRAME_ARC, _rng.randf() * TAU)
+			_blast = 0.8
+			_blast_pos = p
+			_blast_col = Color(1.0, 0.7, 0.3)
+			shake(0.35, p, 30.0)
+			if view != null:
+				_drop_shield(view, d)
+				fx.emitter("sparks", func() -> Vector3: return view.actuator_world() if is_instance_valid(view) else Vector3.ZERO, 2.0, 9.0)
+		"stop":
+			# armour: a small hard spark, nothing more
+			fx.sparks(p, -d, 6, Color(0.9, 0.9, 1.0, 1.0), 6.0, 0.6, 0.25)
+			fx.flash(p, 0.25, Color(1, 1, 1, 0.7), 0.06)
+		_:
+			fx.sparks(p, -d, 20, Color(1.0, 0.75, 0.35, 1.0), 7.0, 1.0, 0.6)
+			fx.sparks(p, d, 14, Color(1.0, 0.75, 0.35, 1.0), 10.0, 0.5, 0.5)
+			fx.flash(p, 0.8, Color(1.0, 0.8, 0.5, 0.9), 0.12)
+			shake(0.2, p, 30.0)
+
+
+func _drop_shield(view: RobotView, dir: Vector3) -> void:
+	var at := view.shield_world()
+	view.drop_shield()
+	fx.debris(_shield_mesh, _scrap, at, dir * 2.0 - view.global_transform.basis.x * 2.5 + Vector3(0, 2.5, 0), 0.1)
+	fx.splash(Vector3(at.origin.x, 0, at.origin.z), 1.5)
 
 
 func _cut_limb(e: Dictionary) -> void:
@@ -339,7 +363,7 @@ func _robot_dead(e: Dictionary) -> void:
 		return
 	var view: RobotView = entry[0]
 	var core := view.core_world()
-	if _last_part.get(e["id"], "") == "head" and e["cause"] != "pulse":
+	if _last_part.get(e["id"], "") == "head" and e["kind"] == "scout":
 		core = view.eye_world()
 		view.lose_head()
 	fx.flash(core, 1.6, Color(1.0, 0.85, 0.6, 1.0), 0.22)
@@ -362,7 +386,7 @@ func sync(sim: Sim, dt: float, real_dt: float) -> void:
 	astro.sync(sim, dt)
 	for r in sim.robots:
 		if not _robots.has(r.id):
-			var view := RobotView.new(r.id)
+			var view := RobotView.new(r.id, r.kind)
 			vp.add_child(view)
 			_robots[r.id] = [view, r]
 	for id: int in _robots:
@@ -370,6 +394,16 @@ func sync(sim: Sim, dt: float, real_dt: float) -> void:
 		var r2: RobotSim = _robots[id][1]
 		if r2.alive or r2.dead_t < 4.0:
 			view2.sync(r2, T, dt)
+		if r2.alive and r2.st == RobotSim.St.AIM:
+			# a carrier about to fire: its gun burns and a thin line shows where
+			var k := r2.windup_k()
+			var gun := r2.gun_point()
+			fx.glow(gun, 0.15 + 0.35 * k, Color(BOLT, 0.5 + 0.5 * k))
+			if k > 0.75:
+				fx.glow(gun, 0.9, Color(BOLT, 0.5), Fx.FRAME_FLARE, _t * 9.0)
+			var to := r2.aim_at - gun
+			for i in 7:
+				fx.glow(gun + to * ((i + 1) / 8.0), 0.05, Color(BOLT, 0.25 + 0.5 * k))
 		if view2.eye_power > 0.05:
 			var eye := view2.eye_world()
 			fx.glow(eye, 0.16 + 0.05 * view2.eye_power, Color(view2.eye_color, minf(0.5 * view2.eye_power, 1.0)))
@@ -379,108 +413,59 @@ func sync(sim: Sim, dt: float, real_dt: float) -> void:
 	_camera(sim, real_dt)
 	_light(sim, real_dt)
 	fx.step(dt, sim.pos)
-	# the screen: flash, hurt, heat at the edges, slow motion, the rail's smear
+	# the screen: flash, hurt
 	_flash = maxf(_flash - real_dt / 0.075, 0.0)
 	_hurt = maxf(_hurt - real_dt * 1.4, 0.0)
-	_dim = maxf(_dim - real_dt * 5.0, 0.0)
-	var rail := (sim.cstate == Sim.Cannon.BEAM and sim.beam_stage == 3) or (sim.cstate == Sim.Cannon.CHARGING and sim.stage >= 3)
-	_keep = move_toward(_keep, 0.5 if rail else 0.0, real_dt * 3.0)
-	_trail.set_shader_parameter(&"keep", _keep)
+	_trail.set_shader_parameter(&"keep", 0.0)
 	_screen.set_shader_parameter(&"flash", _flash)
 	var low := 1.0 - sim.hp / T.health
 	_screen.set_shader_parameter(&"hurt", maxf(_hurt, low * low * 0.7 * (0.8 + 0.2 * sin(_t * 5.0))))
-	_screen.set_shader_parameter(&"dim", _dim * 0.4 + (0.6 if sim.phase == Sim.Phase.DEAD else 0.0))
-	var over := sim.cstate == Sim.Cannon.OVERHEAT
-	_screen.set_shader_parameter(&"heat", smoothstep(0.7, 1.0, sim.heat_frac()) * (0.6 + (0.4 * sin(_t * 12.0) if over else 0.0)))
-	_screen.set_shader_parameter(&"slow", clampf((1.0 - sim.time_scale) / 0.65, 0.0, 1.0))
+	_screen.set_shader_parameter(&"dim", 0.6 if sim.phase == Sim.Phase.DEAD else 0.0)
+	_screen.set_shader_parameter(&"heat", 0.0)
+	_screen.set_shader_parameter(&"slow", 0.0)
 
 
-## What the cannon gives off each frame: charge glow, beam, steam, smoke.
+## What the cannon and the robots' shots give off each frame.
 func _cannon_fx(sim: Sim, dt: float) -> void:
 	var cannon := astro.cannon
+	_muzzle = maxf(_muzzle - dt * 9.0, 0.0)
+	for b in sim.bolts:
+		var bp: Vector3 = b["pos"]
+		fx.glow(bp, 0.3, Color(BOLT, 0.95))
+		fx.glow(bp - (b["dir"] as Vector3) * 0.35, 0.2, Color(BOLT, 0.5))
+		fx.glow(bp, 0.7, Color(BOLT, 0.3), Fx.FRAME_HALO)
 	if not cannon.visible:
 		return
-	var muzzle := cannon.muzzle_world()
-	var h := sim.heat_frac()
 	fx.glow(astro.lamp_world(), 0.09, Color(1.0, 0.95, 0.8, 0.9))
-	match sim.cstate:
-		Sim.Cannon.CHARGING, Sim.Cannon.PREFIRE:
-			var k := sim.charge_frac()
-			var col := CannonView.STAGE_COLORS[clampi(sim.stage - 1, 0, 2)]
-			if sim.cstate == Sim.Cannon.CHARGING:
-				fx.glow(muzzle, 0.08 + 0.3 * k + 0.03 * sin(_t * 50.0) * sim.stage, Color(col, 0.55 + 0.4 * k))
-			if sim.stage >= 2 and _rng.randf() < 0.3 * sim.stage:
-				var cb := cannon.global_transform
-				fx.glow(cb * Vector3(_rng.randf_range(-0.12, 0.12), _rng.randf_range(-0.12, 0.12), _rng.randf_range(-1.0, -0.5)),
-					_rng.randf_range(0.08, 0.2), Color(col, 0.9), Fx.FRAME_ARC, _rng.randf() * TAU)
-			if sim.stage >= 3:
-				fx.glow(muzzle, 0.7 + 0.15 * sin(_t * 43.0), Color(col, 0.5), Fx.FRAME_FLARE, _t * 3.0)
-				if _rng.randf() < 0.5:
-					fx.sparks(muzzle, fx.rand_dir(), 1, col, 2.5, 1.0, 0.3)
-		Sim.Cannon.BEAM:
-			if sim.beam_stage >= 2:
-				fx.beam(sim.beam_from, sim.beam_to, sim.beam_stage)
-				_beam_light = 1.0
-				var col2 := CannonView.STAGE_COLORS[sim.beam_stage - 1]
-				fx.glow(muzzle, 0.5 if sim.beam_stage == 2 else 0.9, Color(col2, 0.9), Fx.FRAME_FLARE, _t * 9.0)
-				fx.glow(sim.beam_to, 0.7 if sim.beam_stage == 2 else 1.3, Color(col2, 0.8))
-				if sim.beam_stage == 3:
-					_trauma = maxf(_trauma, 0.42)
-					var back := -sim.beam_dir
-					fx.puff(muzzle, back * 0.5 + Vector3(0, 0.8, 0), 0.12, 0.5, 0.6, Color(0.6, 0.58, 0.55, 0.25), Fx.FRAME_STEAM)
-		Sim.Cannon.VENTING:
-			if sim.vent_t >= sim.T.vent_plant:
-				var side := cannon.global_transform.basis.x
-				var band := sim.vent_in_band
-				for i in 2:
-					var out := side * (1.0 if i == 0 else -1.0)
-					fx.puff(cannon.vent_world(i), out * _rng.randf_range(2.5, 4.2) + Vector3(0, _rng.randf_range(0.8, 1.6), 0) + fx.rand_dir() * 0.4,
-						0.1, 0.75, 0.75, Color(0.75, 0.95, 1.0, 0.7) if band else Color(0.86, 0.86, 0.84, 0.5), Fx.FRAME_STEAM, 2.4)
-		Sim.Cannon.OVERHEAT:
-			_smoke_acc += dt * 16.0
-			if _rng.randf() < dt * 6.0:
-				fx.sparks(cannon.vent_world(_rng.randi() % 2), Vector3.UP, 2, Color(1.0, 0.5, 0.15, 1.0), 3.0, 1.0, 0.4)
-		_:
-			if h > 0.5:
-				_smoke_acc += dt * (h - 0.45) * 14.0
-	# hot metal makes the air above it waver
-	if h > 0.35:
-		var cb2 := cannon.global_transform
-		for i in 2:
-			var along := -0.2 - 0.5 * i + 0.08 * sin(_t * (7.0 + i * 3.0))
-			fx.glow(cb2 * Vector3(0.03 * sin(_t * 11.0 + i), 0.24 + 0.05 * sin(_t * 9.0 + i * 2.0), along), 0.3,
-				Color(1.0, 0.45, 0.15, 0.1 * (h - 0.3)), Fx.FRAME_HAZE, _t * (0.6 + 0.3 * i))
+	# just after a shot the barrel breathes a little steam
+	var age := CannonView.shot_age(sim)
+	if age > 0.08 and age < 0.5:
+		_smoke_acc += dt * 14.0
 	while _smoke_acc >= 1.0:
 		_smoke_acc -= 1.0
-		var dark := sim.cstate == Sim.Cannon.OVERHEAT
-		fx.puff(cannon.vent_world(_rng.randi() % 2) + Vector3(0, 0.12, 0), Vector3(_rng.randf_range(-0.2, 0.2), 0.9, _rng.randf_range(-0.2, 0.2)),
-			0.07, 0.5 if dark else 0.32, 1.5 if dark else 1.0, Color(0.07, 0.065, 0.06, 0.65) if dark else Color(0.5, 0.48, 0.45, 0.3),
-			Fx.FRAME_SMOKE if dark else Fx.FRAME_WISP)
-	_muzzle = maxf(_muzzle - dt * 9.0, 0.0)
+		fx.puff(cannon.muzzle_world(), Vector3(_rng.randf_range(-0.2, 0.2), 0.7, _rng.randf_range(-0.2, 0.2)), 0.05, 0.3, 0.9,
+			Color(0.6, 0.62, 0.65, 0.25), Fx.FRAME_WISP)
 
 
 func _camera(sim: Sim, dt: float) -> void:
 	var T := sim.T
 	_trauma = maxf(_trauma - dt * 1.5, 0.0)
-	_kick = move_toward(_kick * exp(-dt * 9.0), 0.0, dt * 2.0)
 	_dip = _dip * exp(-dt * 9.0)
 	var pos := sim.cam_pos
-	var dir := sim.cam_dir()
+	var dir := sim.view_dir()
 	if attract:
 		var a := _t * 0.12 + 2.4
 		pos = sim.pos + Vector3(sin(a) * 4.4, 1.75 + 0.2 * sin(_t * 0.2), cos(a) * 4.4)
 		dir = (sim.pos + Vector3(0, 1.15, 0) - pos).normalized()
-	# the tremble of a charge, the jolt of a shot, the weight of a step
+	# the jolt of a hit and the weight of a step: the camera moves, never where it looks
 	var amp := _trauma * _trauma * T.shake
-	if sim.cstate == Sim.Cannon.CHARGING:
-		amp += [0.0, 0.012, 0.03, 0.07][sim.stage] * T.shake
 	var t := _t * 31.0
 	var jitter := Vector3(sin(t * 1.3) + sin(t * 2.9 + 1.0), sin(t * 1.7 + 2.0) + sin(t * 3.7), sin(t * 2.3 + 4.0)) * 0.5
-	pos += Vector3(jitter.x, jitter.y, 0) * amp * 0.09 - Vector3(0, _dip, 0) - dir * _kick * 0.03
+	pos += Vector3(jitter.x, jitter.y, 0) * amp * 0.05 - Vector3(0, _dip, 0)
 	pos.y = maxf(pos.y, 0.25)
-	camera.look_at_from_position(pos, pos + dir + Vector3(jitter.y, jitter.x, 0) * amp * 0.035, Vector3.UP)
-	camera.rotate_object_local(Vector3.FORWARD, jitter.z * amp * 0.05)
-	camera.fov = sim.cam_fov + _kick
+	camera.look_at_from_position(pos, pos + dir, Vector3.UP)
+	camera.rotate_object_local(Vector3.FORWARD, jitter.z * amp * 0.03)
+	camera.fov = sim.cam_fov
 
 
 func _light(sim: Sim, dt: float) -> void:
@@ -488,33 +473,24 @@ func _light(sim: Sim, dt: float) -> void:
 	var cannon := astro.cannon
 	var low := sim.hp < 35.0 and sim.phase == Sim.Phase.FIGHT
 	var lamp := 1.4
-	if low or sim.cstate == Sim.Cannon.OVERHEAT:
+	if low:
 		lamp *= 0.8 + 0.2 * signf(sin(_t * 23.0) + 0.6)
 	if sim.phase == Sim.Phase.DEAD:
 		lamp *= maxf(1.0 - sim.phase_t * 1.5, 0.15)
 	lights.lamp_dir = Sim.dir_of(sim.turret_yaw, sim.cannon_pitch * 0.6 - 0.06)
 	lights.point(Lights.LAMP, astro.lamp_world(), 19.0, Color(1.0, 0.92, 0.78), lamp)
-	# the cannon's own light: the charge building, the muzzle flash, hot metal
-	var muzzle := cannon.muzzle_world()
-	var stage_col := CannonView.STAGE_COLORS[clampi(sim.stage - 1, 0, 2)]
+	# the cannon's own light: the muzzle flash, then the hot seam while the round seats
+	var age := CannonView.shot_age(sim)
 	if _muzzle > 0.0:
-		lights.point(Lights.CANNON, muzzle, 14.0, _muzzle_col, 3.0 * _muzzle)
-	elif sim.cstate == Sim.Cannon.CHARGING:
-		var k := sim.charge_frac()
-		lights.point(Lights.CANNON, muzzle, 5.0 + 3.0 * sim.stage, stage_col, (0.25 + 1.3 * k) * (1.0 + 0.1 * sin(_t * 40.0) * sim.stage))
-	elif sim.cstate == Sim.Cannon.OVERHEAT:
-		lights.point(Lights.CANNON, cannon.vent_world(0), 4.5, Color(1.0, 0.2, 0.05), 0.7 + 0.3 * sin(_t * 14.0))
-	elif sim.cstate == Sim.Cannon.VENTING:
-		lights.point(Lights.CANNON, cannon.vent_world(0), 5.0, Color(0.7, 0.9, 1.0), 0.5 + 0.15 * sin(_t * 30.0))
-	elif sim.heat_frac() > 0.3:
-		lights.point(Lights.CANNON, cannon.vent_world(0), 3.2, Color(1.0, 0.4, 0.1), 0.5 * sim.heat_frac())
+		lights.point(Lights.CANNON, cannon.muzzle_world(), 14.0, RAIL, 3.0 * _muzzle)
+	elif age < sim.T.cycle:
+		lights.point(Lights.CANNON, cannon.socket_world("rail"), 3.0, CannonView.HOT, 0.6 * (1.0 - age / sim.T.cycle))
 	else:
 		lights.off(Lights.CANNON)
-	# the beam lights everything along its length
-	_beam_light = maxf(_beam_light - dt * 5.0, 0.0)
+	# the shot lights everything along its length for a moment
+	_beam_light = maxf(_beam_light - dt * 7.0, 0.0)
 	if _beam_light > 0.0:
-		lights.line(Lights.BEAM, sim.beam_from, sim.beam_to, [7.0, 9.0, 13.0][_beam_stage - 1],
-			CannonView.STAGE_COLORS[_beam_stage - 1], [1.6, 2.0, 2.6][_beam_stage - 1] * _beam_light)
+		lights.line(Lights.BEAM, _beam_from, _beam_to, 9.0, RAIL, 2.2 * _beam_light)
 	else:
 		lights.off(Lights.BEAM)
 	# the spare light goes to whatever is brightest: a blast, a fresh scar, an angry robot

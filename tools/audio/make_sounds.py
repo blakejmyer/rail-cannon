@@ -216,49 +216,6 @@ def make_loops():
     dry = low * 0.5 + rumble + air + drips + g
     save('drone', halves(reverb_loop(dry, 0.5, 3.0)), 0.55)
 
-    # the charge, three layers that come in one above the other. Each is one
-    # long steady note, longer than any charge can last; the game bends its
-    # pitch and loudness as the charge builds
-    sec = 6.0
-    t = tt(sec)
-    hum = sum(np.sin(2 * np.pi * 60.0 * k * t + k) / k for k in range(1, 10))
-    hum *= 1.0 + 0.25 * np.sin(2 * np.pi * 8.0 * t)
-    save('charge_lo', fade(filt(hum, lo=40, hi=900), 0.006, 0.08), 0.8)
-    vib = 0.006 * np.sin(2 * np.pi * 6.0 * t)
-    whine = np.sin(2 * np.pi * 520.0 * t + 520 * vib * 6) + 0.5 * np.sin(2 * np.pi * 1040.0 * t + 1040 * vib * 6)
-    whine += 0.3 * np.sin(2 * np.pi * 1562.5 * t)
-    fizz = filt(noise(sec), lo=3000, hi=6500) * (0.5 + 0.5 * square(2 * np.pi * 30.0 * t)) * 0.5
-    save('charge_mid', fade(whine + fizz, 0.006, 0.08), 0.8)
-    sec = 5.0
-    t = tt(sec)
-    high = np.sin(2 * np.pi * 1760.0 * t) + 0.6 * np.sin(2 * np.pi * 2637.0 * t) + 0.3 * saw(2 * np.pi * 880.0 * t)
-    high *= 0.55 + 0.45 * np.sin(2 * np.pi * 16.0 * t)
-    air2 = filt(noise(sec), lo=5000, hi=9000) * 0.6
-    save('charge_hi', fade(filt(high, hi=7000) + air2, 0.006, 0.08), 0.8)
-
-    # steam leaving the vents
-    sec = 2.0
-    hiss = seamless(filt(noise(sec + 0.3), lo=900, hi=7500, order=1), 0.3)
-    body = seamless(filt(noise(sec + 0.3), lo=120, hi=420), 0.3) * 1.6
-    t = tt(sec)
-    save('vent', halves((hiss + body) * (1.0 + 0.12 * np.sin(2 * np.pi * 9.0 * t))), 0.8)
-
-    # the overheat alarm: two harsh beeps a second
-    sec = 0.8
-    t = tt(sec)
-    beep = square(2 * np.pi * 880.0 * t, 0.35) * 0.6 + square(2 * np.pi * 1320.0 * t, 0.5) * 0.4
-    gate = ((t % 0.4) < 0.17).astype(float)
-    gate = np.convolve(gate, np.ones(64) / 64, mode='same')
-    save('alarm', reverb_loop(filt(beep * gate, hi=4200), 0.2, 1.2), 0.7)
-
-    # the beam while it is held on a target: longer than the longest beam
-    sec = 1.7
-    t = tt(sec)
-    buzz = saw(2 * np.pi * 110.0 * t) + 0.6 * saw(2 * np.pi * 165.0 * t) + 0.5 * square(2 * np.pi * 55.0 * t)
-    buzz = buzz * (0.7 + 0.3 * np.sin(2 * np.pi * 1480.0 * t))
-    crackle = filt(noise(sec), lo=2200, hi=8500) * (0.6 + 0.4 * np.sin(2 * np.pi * 47.0 * t))
-    save('beam', fade(drive(filt(buzz, lo=60, hi=5200) * 0.6 + crackle * 0.7, 2.0), 0.004, 0.08), 0.8)
-
     # her suit and the cannon mount turning
     sec = 1.0
     t = tt(sec)
@@ -270,92 +227,79 @@ def make_loops():
 # -------------------------------------------------------------- the cannon
 
 def make_cannon():
-    # each stage of charge locks in with a clunk, higher each time
-    for i, k in enumerate([1.0, 1.19, 1.5]):
-        clack = filt(noise(0.012), lo=1500) * ad(0.012, 0.0005, 0.003)
-        ring = partials(0.3, [310 * k, 730 * k, 1190 * k, 1870 * k, 2950 * k], [0.09, 0.07, 0.05, 0.035, 0.02], [1, 0.8, 0.6, 0.45, 0.3])
-        thump = np.sin(sweep(120, 70, 0.08)) * ad(0.08, 0.002, 0.03)
-        blip = np.sin(sweep(420 * k, 880 * k, 0.09)) * ad(0.09, 0.005, 0.03, 0.03) * 0.5
-        dry = mix(clack * 1.2, ring * 0.5, thump * 1.0, at(blip, 0.015))
-        save('clunk%d' % (i + 1), reverb(dry, 0.18, 1.2, 0.5), 0.85)
+    # the shot is three sounds. First the crack: the round leaving, sharp
+    # and dry, with a falling whip of tone behind it and a thump under it
+    snap = noise(0.03) * ad(0.03, 0.0002, 0.005)
+    whip = (np.sin(sweep(7200, 320, 0.11, 2.6)) + 0.4 * saw(sweep(3600, 160, 0.11, 2.6))) * ad(0.11, 0.0005, 0.03)
+    thump = drive(np.sin(sweep(95, 34, 0.45)) * ad(0.45, 0.002, 0.13) * 2.2, 2.2)
+    air = filt(noise(0.5), lo=2500, hi=9500) * ad(0.5, 0.004, 0.11) * 0.35
+    save('rail_crack', reverb(drive(mix(snap * 1.6, filt(whip, hi=8000) * 0.8, thump, air), 1.5), 0.42, 2.8, 2.2), 0.98)
+    # second, the machine taking the blow: the stock driven back on its stops
+    slam = partials(0.3, [140, 330, 610, 1180, 1960], [0.09, 0.07, 0.05, 0.03, 0.02], [1, 0.8, 0.55, 0.35, 0.2])
+    knock = np.sin(sweep(190, 70, 0.09)) * ad(0.09, 0.001, 0.03)
+    grit = filt(noise(0.02), lo=900, hi=5000) * ad(0.02, 0.0005, 0.006)
+    save('rail_thunk', reverb(mix(slam * 0.8, knock * 1.2, grit), 0.2, 1.4, 0.5), 0.85)
+    # the hatch running back along its rail and forward again
+    sec = 0.5
+    t = tt(sec)
+    run = filt(noise(sec), lo=1200, hi=5200) * (0.5 + 0.5 * square(2 * np.pi * 46.0 * t, 0.35)) * np.sin(np.pi * t / sec) ** 0.6
+    rise = filt(saw(sweep(180, 420, sec)), hi=1900) * np.sin(np.pi * t / sec) * 0.35
+    stop = partials(0.1, [420, 980, 1730], [0.03, 0.022, 0.015]) * 0.7
+    save('rail_slide', reverb(mix(run * 0.6, rise, at(stop, 0.29)), 0.15, 1.2, 0.3), 0.55)
+    # third, late: the round latched. Two hard notes close together
+    click = filt(noise(0.006), lo=2200) * 0.9
+    ring = partials(0.25, [660, 1320, 2110, 3370], [0.07, 0.05, 0.035, 0.02], [1, 0.7, 0.45, 0.3])
+    ping = np.sin(2 * np.pi * 1975.5 * tt(0.14)) * ad(0.14, 0.002, 0.04) * 0.35
+    save('rail_latch', reverb(mix(click, ring * 0.6, at(click * 0.7, 0.045), at(ping, 0.05)), 0.16, 1.2, 0.4), 0.7)
 
-    # stage 1, the pulse: a quick zap with a kick under it
-    zap = (np.sin(sweep(2600, 190, 0.14, 2.2)) + 0.5 * saw(sweep(1300, 95, 0.14, 2.2))) * ad(0.14, 0.001, 0.045)
-    kick = np.sin(sweep(150, 48, 0.2)) * ad(0.2, 0.002, 0.06)
-    crack = filt(noise(0.02), lo=1800) * ad(0.02, 0.0003, 0.004)
-    save('fire1', reverb(mix(zap * 0.7, kick * 1.0, crack * 0.9), 0.22, 1.6, 0.9), 0.9)
-
-    # stage 2, the lance: a crack, a falling scream and a sizzle after
-    scream = (saw(sweep(3400, 130, 0.3, 2.0)) * 0.6 + np.sin(sweep(1700, 65, 0.3, 2.0))) * ad(0.3, 0.001, 0.11)
-    body = drive(np.sin(sweep(105, 40, 0.4)) * ad(0.4, 0.002, 0.13) * 1.6, 1.8)
-    crack = filt(noise(0.03), lo=1500) * ad(0.03, 0.0003, 0.007)
-    sizzle = filt(noise(0.7), lo=3200, hi=9500) * ad(0.7, 0.01, 0.2) * 0.35
-    save('fire2', reverb(mix(filt(scream, hi=7000) * 0.7, body, crack * 1.2, at(sizzle, 0.05)), 0.32, 2.2, 1.5), 0.95)
-
-    # stage 3, the rail: a second of tearing roar on top of a great thump
-    sec = 1.25
-    thump = drive(np.sin(sweep(78, 27, 0.8)) * ad(0.8, 0.002, 0.28) * 2.5, 2.5)
-    crack = noise(0.045) * ad(0.045, 0.0003, 0.011)
-    tear = saw(sweep(1900, 58, sec, 1.6)) * (0.6 + 0.4 * np.sin(sweep(900, 140, sec))) * ad(sec, 0.002, 0.5, 0.5)
-    roar = filt(noise(sec), lo=160, hi=3400, order=1) * ad(sec, 0.004, 0.22, 0.95)
-    hissy = filt(noise(sec), lo=3500, hi=10000) * ad(sec, 0.004, 0.2, 0.95) * 0.5
-    growl = square(sweep(44, 36, sec), 0.3) * ad(sec, 0.01, 0.25, 0.95) * 0.5
-    dry = mix(thump * 1.1, crack * 1.5, filt(tear, hi=6000) * 0.55, roar * 0.9, hissy, filt(growl, hi=900))
-    save('fire3', reverb(drive(dry, 1.6), 0.45, 3.0, 2.6), 0.98)
-
-    # let go too soon, or called off
-    puff = filt(noise(0.25), lo=900, hi=4200) * ad(0.25, 0.004, 0.06) * 0.6
-    sag = np.sin(sweep(900, 180, 0.22)) * ad(0.22, 0.003, 0.07) * 0.5
-    save('fizzle', reverb(mix(puff, sag), 0.15, 1.2, 0.4), 0.6)
-    down = filt(saw(sweep(720, 70, 0.4, 0.7)), hi=2200) * ad(0.4, 0.004, 0.2, 0.1)
-    puff2 = filt(noise(0.3), lo=1200, hi=6000) * ad(0.3, 0.01, 0.09) * 0.5
-    save('cancel', reverb(mix(down * 0.7, at(puff2, 0.12)), 0.18, 1.4, 0.6), 0.7)
-
-    # hot metal ticking as it cools
-    tick = partials(0.09, [2140, 3420, 5310, 7150], [0.022, 0.016, 0.01, 0.006], [1, 0.7, 0.5, 0.3]) * ad(0.09, 0.0003, 0.05)
-    click = filt(noise(0.004), lo=2500) * 0.8
-    save('tick', reverb(mix(tick, click), 0.12, 1.0, 0.12), 0.6)
-
-    # the warning before an overcharged rail fires itself
-    t = tt(0.48)
-    beeps = square(2 * np.pi * 1568.0 * t, 0.4) * ((t % 0.16) < 0.085)
-    save('warn', reverb(filt(beeps, hi=5000) * 0.8, 0.12, 1.0, 0.3), 0.75)
-
-    # the bright band opens: two notes going up
-    a = np.sin(2 * np.pi * 1318.5 * tt(0.2)) * ad(0.2, 0.002, 0.07)
-    b = (np.sin(2 * np.pi * 1975.5 * tt(0.35)) + 0.3 * np.sin(2 * np.pi * 3951 * tt(0.35))) * ad(0.35, 0.002, 0.11)
-    save('vent_band', reverb(mix(a, at(b, 0.085)), 0.2, 1.4, 0.6), 0.7)
-    # tapped inside it: a blast of steam, a deep whoomp and a clear chord over the top
-    blast = filt(noise(1.0), lo=420, hi=9000, order=1) * ad(1.0, 0.006, 0.26, 0.05)
-    whoomp = drive(np.sin(sweep(125, 46, 0.5)) * ad(0.5, 0.004, 0.16) * 1.6, 1.5)
-    chord = sum(np.sin(2 * np.pi * f * tt(0.9)) for f in (1975.5, 2637.0, 3951.0)) * ad(0.9, 0.003, 0.25) * 0.28
-    save('vent_perfect', reverb(mix(blast * 0.9, whoomp, at(chord, 0.02)), 0.38, 2.4, 1.6), 0.95)
-    # tapped outside it: a dull refusal
-    buzz = filt(square(2 * np.pi * 110.0 * tt(0.22), 0.5), hi=950) * ad(0.22, 0.003, 0.3, 0.2)
-    clank = partials(0.2, [260, 610, 990], [0.05, 0.04, 0.03]) * 0.5
-    save('vent_miss', reverb(mix(buzz * 0.8, clank), 0.15, 1.2, 0.4), 0.75)
-    # vented all the way: the valves shut
-    hiss = filt(noise(0.35), lo=2000, hi=8000) * ad(0.35, 0.002, 0.1) * 0.5
-    latch = partials(0.15, [520, 1250, 2100], [0.03, 0.025, 0.02]) * 0.8
-    save('vent_done', reverb(mix(hiss, at(latch, 0.16)), 0.15, 1.2, 0.4), 0.6)
-
-    # overheated: a bang, a falling tone and a long sizzle
-    bang = mix(noise(0.05) * ad(0.05, 0.0003, 0.012) * 1.3, np.sin(sweep(170, 55, 0.3)) * ad(0.3, 0.002, 0.09) * 1.2)
-    fall = filt(square(sweep(640, 140, 0.6, 0.8), 0.4), hi=2600) * ad(0.6, 0.003, 0.25, 0.2) * 0.45
-    siz = filt(noise(1.1), lo=4200, hi=10500) * ad(1.1, 0.02, 0.35) * 0.4
-    save('overheat', reverb(mix(bang, fall, siz), 0.3, 2.0, 1.2), 0.95)
-    # cool enough to use again
-    r1 = np.sin(2 * np.pi * 659.3 * tt(0.09)) * ad(0.09, 0.003, 0.04, 0.03)
-    r2 = np.sin(2 * np.pi * 987.8 * tt(0.16)) * ad(0.16, 0.003, 0.06, 0.03)
-    save('overheat_end', reverb(mix(r1, at(r2, 0.09)), 0.18, 1.2, 0.5), 0.6)
-
-    # the beam on a wall, and on the water
-    sear = filt(noise(0.4), lo=2800) * ad(0.4, 0.001, 0.07)
-    thock = np.sin(sweep(210, 80, 0.12)) * ad(0.12, 0.001, 0.035)
-    chips = grains(0.5, 14, 2500, 0.005, 0.5, 1.6)
-    save('impact', reverb(mix(sear * 0.8, thock, chips), 0.3, 1.8, 0.6), 0.8)
+    # where a shot stops. On the room: a dull knock, grit falling
+    thock = np.sin(sweep(170, 62, 0.16)) * ad(0.16, 0.001, 0.05)
+    crunch = filt(noise(0.12), lo=300, hi=2400, order=1) * ad(0.12, 0.001, 0.03)
+    chips = grains(0.6, 16, 1800, 0.006, 0.45, 1.6)
+    save('impact', reverb(mix(thock * 1.2, crunch, chips), 0.32, 1.8, 0.7), 0.85)
     hiss = filt(noise(0.8), lo=1800, hi=9000, order=1) * ad(0.8, 0.03, 0.22)
     save('steam', reverb(hiss, 0.25, 1.8, 0.8), 0.6)
+    # on a shield: a bright bell with a shimmer over it, nothing like the knock
+    bell = partials(0.9, [1240, 1870, 2630, 3310, 4420, 5980], [0.3, 0.24, 0.18, 0.13, 0.09, 0.06], [1, 0.9, 0.7, 0.55, 0.4, 0.3])
+    shimmer = filt(noise(0.6), lo=5000, hi=11000) * ad(0.6, 0.002, 0.14) * (0.6 + 0.4 * np.sin(2 * np.pi * 31.0 * tt(0.6))) * 0.5
+    spang = filt(noise(0.008), lo=3000) * 1.2
+    save('hit_shield', reverb(mix(spang, bell * 0.7, shimmer), 0.35, 2.2, 1.2), 0.9)
+    # the shield giving way: the bell again, lower, breaking up into pieces
+    low_bell = partials(0.8, [540, 830, 1290, 1910], [0.22, 0.18, 0.13, 0.09], [1, 0.8, 0.6, 0.4])
+    shards = grains(0.9, 40, 3200, 0.004, 0.7, 1.3)
+    boom = np.sin(sweep(150, 48, 0.3)) * ad(0.3, 0.002, 0.09) * 1.3
+    save('shield_break', reverb(mix(spang, low_bell * 0.7, shards, boom), 0.4, 2.6, 1.8), 0.97)
+    # on armour: a short hard tick, and that is all
+    tink = partials(0.12, [2900, 4300, 6100], [0.03, 0.02, 0.012], [1, 0.6, 0.4])
+    save('hit_armor', reverb(mix(filt(noise(0.004), lo=3500), tink * 0.7), 0.15, 1.2, 0.3), 0.6)
+
+    # the trigger pressed when nothing can fire. Blocked by cover: two low buzzes
+    t = tt(0.24)
+    buzz = filt(square(2 * np.pi * 123.0 * t, 0.5), hi=1100) * (((t % 0.12) < 0.07).astype(float))
+    save('blocked', reverb(buzz * 0.8, 0.1, 1.0, 0.2), 0.6)
+    # not ready yet: one soft knock
+    soft = np.sin(sweep(260, 150, 0.05)) * ad(0.05, 0.002, 0.014)
+    save('unavailable', reverb(mix(soft, filt(noise(0.005), lo=1500, hi=4000) * 0.3), 0.08, 1.0, 0.15), 0.4)
+    # empty: the hollow click of a mechanism with nothing in it
+    hollow = partials(0.16, [410, 1130, 2480], [0.04, 0.03, 0.015], [1, 0.6, 0.4])
+    save('dry', reverb(mix(filt(noise(0.005), lo=1800) * 0.9, hollow * 0.5, at(filt(noise(0.004), lo=2500) * 0.5, 0.06)), 0.12, 1.0, 0.25), 0.6)
+
+    # a reload, in four parts: the hatch opens, the spent cassette comes out,
+    # the fresh one seats, the hatch shuts
+    slide = filt(noise(0.22), lo=1000, hi=4500) * (0.5 + 0.5 * square(2 * np.pi * 52.0 * tt(0.22), 0.35)) * ad(0.22, 0.01, 0.2, 0.15)
+    clack = partials(0.14, [380, 900, 1650], [0.04, 0.03, 0.02]) * 0.8
+    save('reload_open', reverb(mix(slide * 0.6, at(clack, 0.2)), 0.14, 1.2, 0.3), 0.6)
+    scrape = filt(noise(0.2), lo=700, hi=3000) * ad(0.2, 0.03, 0.06) * 0.6
+    pop = np.sin(sweep(300, 520, 0.06)) * ad(0.06, 0.002, 0.02) * 0.6
+    save('reload_out', reverb(mix(scrape, at(pop, 0.15)), 0.14, 1.2, 0.3), 0.5)
+    seat = mix(np.sin(sweep(210, 90, 0.09)) * ad(0.09, 0.001, 0.03) * 1.2, partials(0.2, [520, 1180, 2040], [0.05, 0.04, 0.025]) * 0.7,
+        filt(noise(0.008), lo=2000) * 0.9)
+    blip = np.sin(sweep(700, 1400, 0.1)) * ad(0.1, 0.004, 0.03, 0.03) * 0.35
+    save('reload_in', reverb(mix(seat, at(blip, 0.07)), 0.16, 1.2, 0.4), 0.75)
+    save('reload_done', reverb(mix(slide[::-1] * 0.6, at(clack * 1.1, 0.21)), 0.14, 1.2, 0.3), 0.6)
+    # the suit has made rounds: three notes going up
+    notes = mix(*[at(np.sin(2 * np.pi * f * tt(0.22)) * ad(0.22, 0.003, 0.07), i * 0.09) for i, f in enumerate((784.0, 987.8, 1318.5))])
+    save('resupply', reverb(notes, 0.25, 1.6, 0.7), 0.6)
 
 
 # -------------------------------------------------------------- astronaut
@@ -369,13 +313,16 @@ def make_astronaut():
         drops = grains(0.42, 9, 1800, 0.006, 0.35, 0.7)
         clank = partials(0.12, [880 * k, 1430 * k], [0.03, 0.02]) * 0.1
         save('step%d' % (i + 1), reverb(mix(thud * 0.8, plunge * 1.3, slosh * 0.8, at(drops, 0.08), clank), 0.22, 1.4, 0.3), 0.8)
-    # the thruster dash, and the cough when it has no heat to burn
-    jet = filt(noise(0.7), lo=280, hi=5200, order=1) * ad(0.7, 0.008, 0.17, 0.08)
-    tone = filt(saw(sweep(330, 85, 0.6)), hi=1800) * ad(0.6, 0.006, 0.16, 0.05) * 0.5
-    rush = filt(noise(0.7), lo=900, hi=6000) * ad(0.7, 0.12, 0.2) * 0.3
-    save('dash', reverb(mix(jet, tone, rush), 0.28, 2.0, 1.0), 0.9)
-    c1 = filt(noise(0.05), hi=1500) * ad(0.05, 0.002, 0.012)
-    save('dash_cough', reverb(mix(c1, at(c1 * 0.7, 0.09)), 0.15, 1.2, 0.4), 0.6)
+    # the cannon brought up to ready, and let down again
+    for name, f0, f1 in (('ready_up', 150, 330), ('ready_down', 300, 140)):
+        sec = 0.16
+        servo = filt(square(sweep(f0, f1, sec) + 1.2 * np.sin(2 * np.pi * 41.0 * tt(sec)), 0.3), lo=250, hi=2400) * ad(sec, 0.01, 0.2, 0.1)
+        cloth = filt(noise(sec), lo=500, hi=2600) * ad(sec, 0.02, 0.05) * 0.5
+        stop = partials(0.08, [600, 1400], [0.02, 0.015]) * 0.5
+        save(name, reverb(mix(servo * 0.5, cloth, at(stop, sec - 0.03)), 0.1, 1.0, 0.2), 0.4)
+    # the sight narrowing for precision
+    lens = mix(filt(noise(0.004), lo=3000) * 0.8, at(np.sin(2 * np.pi * 2350.0 * tt(0.05)) * ad(0.05, 0.001, 0.015) * 0.5, 0.02))
+    save('precision', reverb(lens, 0.08, 1.0, 0.15), 0.4)
     # struck: the suit takes it, glass creaks, an alarm chirps
     hit = mix(np.sin(sweep(160, 55, 0.2)) * ad(0.2, 0.001, 0.06) * 1.3, filt(noise(0.06), hi=2500) * ad(0.06, 0.0005, 0.015))
     crackle = grains(0.3, 16, 3500, 0.003, 0.6, 2.0)
@@ -386,11 +333,6 @@ def make_astronaut():
     tone = np.sin(2 * np.pi * 440.0 * tt(1.5)) * ad(1.5, 0.01, 0.5, 0.6) * 0.25
     static = filt(noise(1.2), lo=2500, hi=7000) * ad(1.2, 0.3, 0.3) * 0.12
     save('dead', reverb(mix(wind * 0.8, tone, static), 0.4, 2.8, 2.0), 0.85)
-    # the world slows: a breath drawn down
-    t = tt(0.9)
-    whoosh = filt(noise(0.9), lo=200, hi=2600, order=1) * np.sin(np.pi * t / 0.9) ** 2
-    drop = np.sin(sweep(420, 95, 0.9, 0.8)) * ad(0.9, 0.05, 0.4, 0.2) * 0.6
-    save('reflex', reverb(mix(whoosh, drop), 0.3, 2.0, 1.0), 0.75)
     save('swap', reverb(filt(noise(0.012), lo=900, hi=5000) * ad(0.012, 0.0005, 0.004), 0.08, 1.0, 0.2), 0.4)
 
 
@@ -449,11 +391,6 @@ def make_robots():
     rundown = filt(saw(sweep(520, 48, 1.3, 0.6)), hi=1800) * ad(1.3, 0.02, 0.5, 0.5) * 0.4
     bits = grains(1.4, 22, 2200, 0.006, 0.45, 0.8)
     save('robot_dead', reverb(mix(boom * 1.1, crack * 1.4, burn * 0.8, at(rundown, 0.12), at(bits, 0.25)), 0.45, 3.0, 2.4), 0.98)
-    # knocked off its feet into the water
-    thud = drive(np.sin(sweep(74, 30, 0.4)) * ad(0.4, 0.002, 0.13) * 2.0, 1.8)
-    splash = filt(noise(0.9), lo=420, hi=6000, order=1) * ad(0.9, 0.02, 0.24)
-    clang = partials(0.5, [205, 480, 790, 1290], [0.14, 0.1, 0.07, 0.04]) * 0.4
-    save('robot_down', reverb(mix(thud, splash * 0.7, clang), 0.38, 2.6, 1.6), 0.95)
     # staggered by a pulse: a motor stuttering
     st = np.zeros(int(0.4 * SR))
     for j, f in enumerate([420, 330, 250]):
@@ -470,6 +407,21 @@ def make_robots():
 
 
 # --------------------------------------------------------------- the rest
+
+def make_carrier():
+    # its gun winding up: a whine that climbs for as long as the wind-up lasts
+    sec = 1.4
+    t = tt(sec)
+    whine = (np.sin(sweep(220, 1500, sec, 0.7)) + 0.4 * saw(sweep(110, 750, sec, 0.7))) * (t / sec) ** 1.5
+    tickle = filt(noise(sec), lo=3000, hi=8000) * (t / sec) ** 3 * 0.4
+    save('carrier_charge', reverb(fade(filt(whine, hi=5000) * 0.7 + tickle, 0.01, 0.01), 0.2, 1.6, 0.3), 0.75)
+    # the bolt leaving, and landing
+    zap = (saw(sweep(1900, 140, 0.22, 1.8)) * 0.6 + np.sin(sweep(950, 70, 0.22, 1.8))) * ad(0.22, 0.001, 0.07)
+    kick = np.sin(sweep(130, 45, 0.25)) * ad(0.25, 0.002, 0.08) * 1.2
+    save('bolt', reverb(mix(filt(zap, hi=6000), kick, filt(noise(0.02), lo=1500) * ad(0.02, 0.0003, 0.005)), 0.3, 2.0, 1.0), 0.9)
+    burst = filt(noise(0.25), lo=600, hi=5000, order=1) * ad(0.25, 0.001, 0.05)
+    save('bolt_hit', reverb(mix(burst, np.sin(sweep(240, 80, 0.15)) * ad(0.15, 0.001, 0.04), grains(0.4, 12, 3000, 0.004, 0.5, 1.6)), 0.3, 1.8, 0.7), 0.8)
+
 
 def make_ui():
     save('ui_move', filt(square(2 * np.pi * 990.0 * tt(0.035), 0.5), hi=4000) * ad(0.035, 0.001, 0.012), 0.35)
@@ -502,6 +454,7 @@ if __name__ == '__main__':
     make_cannon()
     make_astronaut()
     make_robots()
+    make_carrier()
     make_ui()
     total = sum(os.path.getsize(os.path.join(OUT, f)) for f in os.listdir(OUT) if f.endswith('.wav'))
     print('total %.2f MB' % (total / 1e6))

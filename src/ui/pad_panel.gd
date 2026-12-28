@@ -61,7 +61,7 @@ func _draw() -> void:
 		draw_rect(Rect2(p - Vector2(k, k) * 0.5, Vector2(k, k)), lit if pad.down[e[0]] else dark)
 	# face buttons
 	var f := c + Vector2(196, -10) * s
-	for e2: Array in [["dash", Vector2(0, 1), "A"], ["cancel", Vector2(1, 0), "B"], ["vent", Vector2(-1, 0), "X"], ["top", Vector2(0, -1), "Y"]]:
+	for e2: Array in [["accept", Vector2(0, 1), "A"], ["cancel", Vector2(1, 0), "B"], ["reload", Vector2(-1, 0), "X"], ["top", Vector2(0, -1), "Y"]]:
 		var p2: Vector2 = f + (e2[1] as Vector2) * 21.0 * s
 		draw_circle(p2, 11.0 * s, lit if pad.down[e2[0]] else dark)
 		UI.text(self, p2 + Vector2(0, 5.0 * s), e2[2], 13.0 * s, Color(UI.INK if pad.down[e2[0]] else UI.BONE, a), HORIZONTAL_ALIGNMENT_CENTER)

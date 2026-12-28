@@ -13,20 +13,22 @@ const CONTROLS: Array = [
 	["look_right", "PUSH THE RIGHT STICK RIGHT"],
 	["aim", "HOLD L2"],
 	["fire", "HOLD R2"],
-	["dash", "PRESS THE BOTTOM BUTTON  (A / CROSS)"],
+	["accept", "PRESS THE BOTTOM BUTTON  (A / CROSS)"],
 	["cancel", "PRESS THE RIGHT BUTTON  (B / CIRCLE)"],
-	["vent", "PRESS THE LEFT BUTTON  (X / SQUARE)"],
+	["reload", "PRESS THE LEFT BUTTON  (X / SQUARE)"],
 	["swap", "CLICK THE RIGHT STICK  (R3)"],
+	["sprint", "CLICK THE LEFT STICK  (L3)"],
+	["r1", "PRESS R1"],
 	["pause", "PRESS MENU / OPTIONS"],
 	["up", "PRESS D-PAD UP"],
 	["down", "PRESS D-PAD DOWN"],
 	["left", "PRESS D-PAD LEFT"],
 	["right", "PRESS D-PAD RIGHT"],
 ]
-const BUTTONS: Array[String] = ["dash", "cancel", "vent", "swap", "pause", "up", "down", "left", "right", "top", "l1", "r1"]
+const BUTTONS: Array[String] = ["accept", "cancel", "reload", "swap", "sprint", "pause", "up", "down", "left", "right", "top", "l1", "r1"]
 const STANDARD_BUTTONS := {
-	"dash": JOY_BUTTON_A, "cancel": JOY_BUTTON_B, "vent": JOY_BUTTON_X, "top": JOY_BUTTON_Y,
-	"swap": JOY_BUTTON_RIGHT_STICK, "pause": JOY_BUTTON_START,
+	"accept": JOY_BUTTON_A, "cancel": JOY_BUTTON_B, "reload": JOY_BUTTON_X, "top": JOY_BUTTON_Y,
+	"swap": JOY_BUTTON_RIGHT_STICK, "sprint": JOY_BUTTON_LEFT_STICK, "pause": JOY_BUTTON_START,
 	"up": JOY_BUTTON_DPAD_UP, "down": JOY_BUTTON_DPAD_DOWN, "left": JOY_BUTTON_DPAD_LEFT, "right": JOY_BUTTON_DPAD_RIGHT,
 	"l1": JOY_BUTTON_LEFT_SHOULDER, "r1": JOY_BUTTON_RIGHT_SHOULDER,
 }
@@ -84,8 +86,9 @@ func connected() -> bool:
 	return device >= 0
 
 
+## A map made for an earlier version lacks the newer controls and is made again.
 func has_map() -> bool:
-	return maps.has(name)
+	return maps.has(name) and (maps[name] as Dictionary).has("sprint")
 
 
 ## True when this pad cannot be read until the player maps it.

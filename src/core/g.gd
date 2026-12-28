@@ -12,7 +12,12 @@ var font: FontFile
 var font_bold: FontFile
 ## Saved between visits.
 var settings := {
-	"aim_assist": true,
+	## 0 manual, 1 assisted, 2 body lock.
+	"assist": 1,
+	"aim_toggle": false,
+	"auto_reload": true,
+	"still_camera": false,
+	"overlay": false,
 	"invert_y": false,
 	"readout": false,
 	"render_height": 448,
